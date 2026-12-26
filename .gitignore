@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.vite/
+
+# Local environment / secrets - NEVER commit
+.env
+.env.local
+.env.*.local
+.service-account*.json
+service-account*.json
+*-firebase-adminsdk-*.json
+
+# Firebase tooling
+.firebase/
+.emulator-data/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
+pubsub-debug.log
+emulator-data/
+
+# Local tooling (e.g. portable JDK for emulators)
+tools/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+

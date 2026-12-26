@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// Worksemble Cloud Storage rules.
+// Path layout: organizations/{orgId}/media/{trainingId}/{fileName}
+// Reads require org membership (cross-service Firestore lookup).
+// Writes are limited to owner/admin/manager members and approved media types up to 50 MB.
+// NOTE: Until the default Storage bucket is provisioned from the Firebase console
+// (Build → Storage → Get started), no uploads can be served.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function memberData(orgId) {
+      return firestore.get(/databases/(default)/documents/organizations/$(orgId)/members/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember(orgId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/organizations/$(orgId)/members/$(request.auth.uid))
+        && memberData(orgId).status == 'active';
+    }
+
+    function isEmployer(orgId) {
+      return isActiveMember(orgId)
+        && memberData(orgId).role in ['owner', 'admin', 'manager'];
+    }
+
+    function isAllowedMedia(contentType) {
+      return contentType.matches('image/.*')
+        || contentType.matches('video/mp4')
+        || contentType.matches('video/webm')
+        || contentType.matches('audio/.*')
+        || contentType == 'application/pdf';
+    }
+
+    match /organizations/{orgId}/media/{trainingId}/{fileName} {
+      allow read: if isActiveMember(orgId);
+
+      allow create, update: if isEmployer(orgId)
+        && request.resource.size > 0
+        && request.resource.size < 50 * 1024 * 1024
+        && isAllowedMedia(request.resource.contentType);
+
+      allow delete: if isEmployer(orgId);
+    }
+
+    // Avatars: employees may manage their own image within reasonable limits.
+    match /organizations/{orgId}/avatars/{employeeId}/{fileName} {
+      allow read: if isActiveMember(orgId);
+      allow write: if isActiveMember(orgId)
+        && request.resource.size > 0
+        && request.resource.size < 3 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Deny everything else by default.
+  }
+}

@@ -1,0 +1,905 @@
+rules_version = '2';
+
+// Worksemble Firestore Security Rules — multi-tenant (organizations/{orgId}/...)
+//
+// SPARK MODE (free plan): Cloud Functions and Cloud Storage are not deployed.
+// Organization/member provisioning, notifications, activity entries and training
+// completion are therefore written by signed-in clients, and every one of those
+// writes is constrained here:
+//
+//  - Membership documents remain the authorization source of truth (not claims).
+//  - Owners/admins manage members with escalation guards: nobody changes their own
+//    role/status, admins cannot touch owners/admins, and the acting owner always
+//    remains an owner (self-demotion is impossible).
+//  - Employees join an existing organization through a verified-email invitation:
+//    an employer creates the employee record with invitedRole/inviteStatus 'pending';
+//    the invitee (email_verified == true) links authUid and creates their own membership.
+//  - Quiz answer keys and grading data live in employer-only subcollections. Rules
+//    read the private grading document when validating a completion, so employees can
+//    never read the keys yet still get a server-enforced grade.
+//  - Notifications are employer-authored; per-user read markers remain self-only.
+//  - Activity entries are immutable; employees may only self-log training/task/goal
+//    events for their own employee id.
+//  - Sensitive compensation notes live in hrPrivate/, never inside growth/.
+//
+// Query constraints (rules are not filters):
+//   my organizations:   collectionGroup('members').where('uid','==',auth.uid)
+//   my invitation:      collectionGroup('employees').where('email','==',auth.token.email)  (email_verified)
+//   trainings:          where('status','==','published') + assignedTo array-contains myEmployeeId (or 'all')
+//   tasks:              where('assigneeId','==',myEmployeeId)
+//   activityLog:        where('empId','==',myEmployeeId)
+//   notifications:      where('visibleTo','==','all') OR where('visibleTo','==','employee').where('recipientEmployeeId','==',myEmployeeId)
+//   spaces:             where('access','==','all') OR department/team + accessValue
+//   channels:           where('isOrgWide','==',true) OR where('memberEmployeeIds','array-contains',myEmployeeId)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ---------------------------------------------------------------
+       Helpers
+       --------------------------------------------------------------- */
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function hasVerifiedEmail() {
+      return signedIn() && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function orgRef(orgId) {
+      return /databases/$(database)/documents/organizations/$(orgId);
+    }
+
+    function memberRef(orgId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(request.auth.uid);
+    }
+
+    function isMember(orgId) {
+      return signedIn()
+        && exists(memberRef(orgId))
+        && get(memberRef(orgId)).data.status == 'active';
+    }
+
+    function memberData(orgId) {
+      return get(memberRef(orgId)).data;
+    }
+
+    function roleOf(orgId) {
+      return memberData(orgId).role;
+    }
+
+    // Employee link of the signed-in member, or null for accounts without an employee record
+    // (e.g. an owner account that only administers the organization).
+    function myEmpId(orgId) {
+      return memberData(orgId).get('employeeId', null);
+    }
+
+    function hasEmpLink(orgId) {
+      return isMember(orgId) && myEmpId(orgId) != null;
+    }
+
+    function isEmployer(orgId) {
+      return isMember(orgId) && roleOf(orgId) in ['owner', 'admin', 'manager'];
+    }
+
+    function isAdmin(orgId) {
+      return isMember(orgId) && roleOf(orgId) in ['owner', 'admin'];
+    }
+
+    function isOwner(orgId) {
+      return isMember(orgId) && roleOf(orgId) == 'owner';
+    }
+
+    function isOrgCreator(orgId) {
+      return signedIn()
+        && exists(orgRef(orgId))
+        && get(orgRef(orgId)).data.createdBy == request.auth.uid;
+    }
+
+    function isMyEmployee(orgId, employeeId) {
+      return isMember(orgId) && myEmpId(orgId) != null && myEmpId(orgId) == employeeId;
+    }
+
+    function myEmployeeRef(orgId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/employees/$(myEmpId(orgId));
+    }
+
+    function myDeptIs(orgId, value) {
+      return hasEmpLink(orgId)
+        && exists(myEmployeeRef(orgId))
+        && get(myEmployeeRef(orgId)).data.department == value;
+    }
+
+    function myTeamIs(orgId, value) {
+      return hasEmpLink(orgId)
+        && exists(myEmployeeRef(orgId))
+        && get(myEmployeeRef(orgId)).data.team == value;
+    }
+
+    function employeeRef(orgId, employeeId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/employees/$(employeeId);
+    }
+
+    function trainingRef(orgId, trainingId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/trainings/$(trainingId);
+    }
+
+    function gradingRef(orgId, trainingId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/trainings/$(trainingId)/grading/current;
+    }
+
+    function isDateString(value) {
+      return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // Self-service signup profile fields (users/{uid}). These are display/profile
+    // attributes only — authorization always reads organizations/{orgId}/members.
+    function validUserProfileFields() {
+      let d = request.resource.data;
+      return (!('username' in d) || (d.username is string && d.username.size() >= 2 && d.username.size() <= 60))
+        && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 120))
+        && (!('photoURL' in d) || d.photoURL == null || (d.photoURL is string && d.photoURL.size() <= 500))
+        && (!('accountType' in d) || d.accountType in ['individual', 'organization'])
+        && (!('field' in d) || (d.field is string && d.field.size() <= 100))
+        && (!('teamSize' in d) || (d.teamSize is string && d.teamSize.size() <= 40))
+        && (!('roleTitle' in d) || (d.roleTitle is string && d.roleTitle.size() <= 100))
+        && (!('organizationName' in d) || (d.organizationName is string && d.organizationName.size() <= 100))
+        && (!('firstName' in d) || (d.firstName is string && d.firstName.size() <= 60))
+        && (!('lastName' in d) || (d.lastName is string && d.lastName.size() <= 60))
+        && (!('birthDate' in d) || (d.birthDate is string && (d.birthDate.size() == 0 || d.birthDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('gender' in d) || (d.gender is string && d.gender.size() <= 40))
+        && (!('nationality' in d) || (d.nationality is string && d.nationality.size() <= 80))
+        && (!('city' in d) || (d.city is string && d.city.size() <= 80))
+        && (!('professionalTitle' in d) || (d.professionalTitle is string && d.professionalTitle.size() <= 100))
+        && (!('professionalField' in d) || (d.professionalField is string && d.professionalField.size() <= 100))
+        && (!('skills' in d) || (d.skills is list && d.skills.size() <= 100))
+        && (!('certifications' in d) || (d.certifications is list && d.certifications.size() <= 100))
+        && (!('educationLevel' in d) || (d.educationLevel is string && d.educationLevel.size() <= 120))
+        && (!('degree' in d) || (d.degree is string && d.degree.size() <= 120))
+        && (!('fieldOfStudy' in d) || (d.fieldOfStudy is string && d.fieldOfStudy.size() <= 120))
+        && (!('specialization' in d) || (d.specialization is string && d.specialization.size() <= 120))
+        && (!('interests' in d) || (d.interests is list && d.interests.size() <= 50));
+    }
+
+    /* --- Space access -------------------------------------------------- */
+
+    function spaceRef(orgId, spaceId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/spaces/$(spaceId);
+    }
+
+    function canSeeSpaceData(orgId, space) {
+      return isEmployer(orgId)
+        || (isMember(orgId) && (
+             space.access == 'all'
+             || (space.access == 'department' && myDeptIs(orgId, space.accessValue))
+             || (space.access == 'team' && myTeamIs(orgId, space.accessValue))
+           ));
+    }
+
+    function canAccessSpace(orgId, spaceId) {
+      return isMember(orgId)
+        && exists(spaceRef(orgId, spaceId))
+        && canSeeSpaceData(orgId, get(spaceRef(orgId, spaceId)).data);
+    }
+
+    /* --- Channel access ------------------------------------------------ */
+
+    function channelRef(orgId, channelId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/channels/$(channelId);
+    }
+
+    function canAccessChannel(orgId, channelId) {
+      return isMember(orgId)
+        && exists(channelRef(orgId, channelId))
+        && (
+             isEmployer(orgId)
+             || get(channelRef(orgId, channelId)).data.isOrgWide == true
+             || (myEmpId(orgId) != null && myEmpId(orgId) in get(channelRef(orgId, channelId)).data.memberEmployeeIds)
+           );
+    }
+
+    /* --- Training completion (Spark mode) ------------------------------- */
+
+    function trainingIsAssigned(orgId, trainingId) {
+      return exists(trainingRef(orgId, trainingId))
+        && get(trainingRef(orgId, trainingId)).data.status == 'published'
+        && (
+             ('all' in get(trainingRef(orgId, trainingId)).data.assignedTo)
+             || (myEmpId(orgId) != null && myEmpId(orgId) in get(trainingRef(orgId, trainingId)).data.assignedTo)
+           );
+    }
+
+    // The client never sees the grading document. It submits the quiz answers and the
+    // checked checklist/ack keys it collected in the player; rules compare them with
+    // the private employer-managed grading map. A module without a grading document
+    // must have no quizzes, checklists or acknowledgments.
+    function gradingMatches(orgId, trainingId, submitted) {
+      return exists(gradingRef(orgId, trainingId))
+        ? (
+            submitted.quizDraft == get(gradingRef(orgId, trainingId)).data.get('answers', {})
+            && submitted.checkedBlocks == get(gradingRef(orgId, trainingId)).data.get('checks', {})
+          )
+        : (submitted.quizDraft.size() == 0 && submitted.checkedBlocks.size() == 0);
+    }
+
+    function validProgressShape() {
+      return request.resource.data.keys().hasAll(['completed', 'score', 'completedAt', 'checkedBlocks', 'quizDraft', 'startedAt'])
+        && request.resource.data.keys().hasOnly(['completed', 'score', 'completedAt', 'completedAtTs', 'checkedBlocks', 'quizDraft', 'startedAt', 'updatedAt'])
+        && request.resource.data.checkedBlocks is map
+        && request.resource.data.quizDraft is map
+        && request.resource.data.startedAt is string;
+    }
+
+    function validDraftProgress() {
+      return request.resource.data.completed == false
+        && request.resource.data.score == null
+        && request.resource.data.completedAt == null;
+    }
+
+    function validCompletion(orgId, trainingId) {
+      return request.resource.data.completed == true
+        && request.resource.data.score == 100
+        && isDateString(request.resource.data.completedAt)
+        && request.resource.data.get('completedAtTs', null) == request.time
+        && trainingIsAssigned(orgId, trainingId)
+        && gradingMatches(orgId, trainingId, request.resource.data);
+    }
+
+    /* --- Member management (Spark mode) -------------------------------- */
+
+    function canCreateMember(orgId, uid) {
+      let base = request.resource.data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'employeeId', 'status', 'createdAt', 'updatedAt', 'createdBy'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'employeeId', 'status', 'createdAt', 'updatedAt', 'createdBy'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.role in ['owner', 'admin', 'manager', 'employee']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+
+      // The creator of an organization adds themselves as its first owner.
+      let bootstrap = isSelf(uid)
+        && request.resource.data.role == 'owner'
+        && getAfter(orgRef(orgId)).data.createdBy == request.auth.uid;
+
+      // Owners and admins add members directly (admin may only add manager/employee).
+      let staff = (isOwner(orgId) || (isAdmin(orgId) && request.resource.data.role in ['manager', 'employee']))
+        && uid != request.auth.uid;
+
+      // A verified invitee claims their pending employee record.
+      let claim = isSelf(uid)
+        && hasVerifiedEmail()
+        && request.resource.data.role in ['manager', 'employee']
+        && request.resource.data.employeeId is string
+        && request.resource.data.email == request.auth.token.email
+        && exists(employeeRef(orgId, request.resource.data.employeeId))
+        && getAfter(employeeRef(orgId, request.resource.data.employeeId)).data.authUid == uid
+        && get(employeeRef(orgId, request.resource.data.employeeId)).data.email == request.resource.data.email
+        && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('invitedRole', null) == request.resource.data.role
+        && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('inviteStatus', null) == 'pending';
+
+      return base && (bootstrap || staff || claim);
+    }
+
+    function canUpdateMember(orgId, uid) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let base = request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && changed.hasOnly(['role', 'status', 'employeeId', 'displayName', 'updatedAt'])
+        && request.resource.data.status in ['active', 'disabled']
+        && (!('role' in changed) || request.resource.data.role in ['owner', 'admin', 'manager', 'employee']);
+
+      // An owner manages anyone else; an admin only manager/employee accounts.
+      let owner = isOwner(orgId) && uid != request.auth.uid;
+      let admin = isAdmin(orgId) && !isOwner(orgId)
+        && uid != request.auth.uid
+        && resource.data.role in ['manager', 'employee']
+        && request.resource.data.role in ['manager', 'employee'];
+
+      return base && (owner || admin);
+    }
+
+    function canDeleteMember(orgId, uid) {
+      return uid != request.auth.uid
+        && (
+             isOwner(orgId)
+             || (isAdmin(orgId) && !isOwner(orgId) && resource.data.role in ['manager', 'employee'])
+           );
+    }
+
+    /* ---------------------------------------------------------------
+       Global user profile (one per Firebase Auth user)
+       membership directory is informational; authorization reads members/.
+       --------------------------------------------------------------- */
+
+    match /users/{uid} {
+      allow get: if isSelf(uid);
+      allow list: if false;
+
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasOnly([
+             'email', 'username', 'displayName', 'photoURL', 'accountType', 'field',
+             'teamSize', 'roleTitle', 'organizationName', 'memberships', 'createdAt', 'updatedAt',
+             'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
+             'professionalTitle', 'professionalField', 'skills', 'certifications',
+             'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
+           ])
+        && request.resource.data.keys().hasAll(['email', 'createdAt'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 320
+        && request.resource.data.createdAt == request.time
+        && validUserProfileFields()
+        && (!('memberships' in request.resource.data) || request.resource.data.memberships.size() <= 10);
+
+      allow update: if isSelf(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'username', 'displayName', 'photoURL', 'field', 'teamSize', 'roleTitle',
+             'organizationName', 'memberships', 'updatedAt',
+             'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
+             'professionalTitle', 'professionalField', 'skills', 'certifications',
+             'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
+           ])
+        && request.resource.data.email == resource.data.email
+        && validUserProfileFields()
+        && (!('memberships' in request.resource.data) || request.resource.data.memberships.size() <= 10);
+
+      allow delete: if false;
+    }
+
+    /* ---------------------------------------------------------------
+       Organizations
+       --------------------------------------------------------------- */
+
+    match /organizations/{orgId} {
+      allow get: if isMember(orgId) || isOrgCreator(orgId);
+      allow list: if false;
+
+      // Spark mode: any signed-in user may create an organization they own.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll([
+             'name', 'industry', 'timezone', 'language', 'departments', 'teams', 'settings', 'createdAt', 'updatedAt', 'createdBy'
+           ])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.departments is list
+        && request.resource.data.departments.size() > 0
+        && request.resource.data.departments.size() <= 25
+        && request.resource.data.teams is list
+        && request.resource.data.teams.size() > 0
+        && request.resource.data.teams.size() <= 30
+        && request.resource.data.settings is map
+        && (!('accountType' in request.resource.data) || request.resource.data.accountType in ['individual', 'organization'])
+        && (!('teamSize' in request.resource.data) || (request.resource.data.teamSize is string && request.resource.data.teamSize.size() <= 40));
+
+      allow update: if isAdmin(orgId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'name', 'industry', 'timezone', 'language', 'departments', 'teams', 'settings', 'teamSize', 'updatedAt'
+           ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.timezone is string
+        && request.resource.data.language is string
+        && (!('teamSize' in request.resource.data) || (request.resource.data.teamSize is string && request.resource.data.teamSize.size() <= 40));
+
+      allow delete: if false;
+
+      /* --- Members (authorization source of truth) ---------------------- */
+      match /members/{uid} {
+        allow get: if isSelf(uid) || isEmployer(orgId);
+        allow list: if isEmployer(orgId);
+
+        allow create: if canCreateMember(orgId, uid);
+        allow update: if canUpdateMember(orgId, uid);
+        allow delete: if canDeleteMember(orgId, uid);
+      }
+
+      /* --- Employee directory ------------------------------------------- */
+      match /employees/{employeeId} {
+        allow get: if isMember(orgId)
+          || (hasVerifiedEmail() && resource.data.email == request.auth.token.email);
+
+        allow list: if isMember(orgId);
+
+        allow create: if isAdmin(orgId)
+          && request.resource.data.keys().hasAll(['name', 'title', 'department', 'team', 'roleLevel', 'status', 'email'])
+          && request.resource.data.get('authUid', null) == null
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.email is string
+          && request.resource.data.email.size() <= 320
+          && request.resource.data.status in ['Active', 'Onboarding', 'Invited', 'Inactive']
+          && (!('invitedRole' in request.resource.data)
+              || request.resource.data.invitedRole in ['manager', 'employee'])
+          && (!('inviteStatus' in request.resource.data)
+              || request.resource.data.inviteStatus in ['pending', 'accepted']);
+
+        allow update: if isAdmin(orgId)
+          || (isEmployer(orgId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                   'name', 'initials', 'avatarTone', 'title', 'department', 'team', 'phone',
+                   'location', 'roleLevel', 'status', 'joined', 'updatedAt'
+                 ]))
+          || (isMyEmployee(orgId, employeeId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                   'phone', 'location', 'avatarTone', 'skills', 'certifications', 'updatedAt'
+                 ])
+              && (!('skills' in request.resource.data) || (request.resource.data.skills is list && request.resource.data.skills.size() <= 100))
+              && (!('certifications' in request.resource.data) || (request.resource.data.certifications is list && request.resource.data.certifications.size() <= 100)))
+          // A verified invitee links their own Auth account to the pending employee record.
+          || (hasVerifiedEmail()
+              && resource.data.get('authUid', null) == null
+              && resource.data.get('inviteStatus', null) == 'pending'
+              && request.resource.data.authUid == request.auth.uid
+              && request.resource.data.email == resource.data.email
+              && resource.data.email == request.auth.token.email
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid', 'updatedAt']));
+
+        allow delete: if isAdmin(orgId);
+      }
+
+      /* --- HR-private records (Owner/Admin only; never exposed to employees) --- */
+      match /hrPrivate/{employeeId} {
+        allow read, write: if isAdmin(orgId);
+      }
+
+      /* --- Growth profiles (skills, goals, milestones, feedback) ---------- */
+      match /growth/{employeeId} {
+        allow read: if isEmployer(orgId) || isMyEmployee(orgId, employeeId);
+        allow create, update: if isEmployer(orgId);
+        allow delete: if false;
+      }
+
+      /* --- Training progress: drafts by the employee, completion rule-graded --- */
+      match /trainingProgress/{employeeId} {
+        allow read: if isEmployer(orgId) || isMyEmployee(orgId, employeeId);
+        allow write: if false;
+
+        match /modules/{trainingId} {
+          allow read: if isEmployer(orgId) || isMyEmployee(orgId, employeeId);
+
+          allow create: if isMyEmployee(orgId, employeeId)
+            && validProgressShape()
+            && (validDraftProgress() || validCompletion(orgId, trainingId));
+
+          allow update: if isMyEmployee(orgId, employeeId)
+            && resource.data.completed != true
+            && validProgressShape()
+            && request.resource.data.startedAt == resource.data.startedAt
+            && (validDraftProgress() || validCompletion(orgId, trainingId));
+
+          allow delete: if false;
+        }
+      }
+
+      /* --- Training modules --------------------------------------------- */
+      match /trainings/{trainingId} {
+        allow get, list: if isEmployer(orgId)
+          || (isMember(orgId)
+              && resource.data.status == 'published'
+              && (
+                   ('all' in resource.data.assignedTo)
+                   || (myEmpId(orgId) != null && myEmpId(orgId) in resource.data.assignedTo)
+                 ));
+
+        allow create, update: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['title', 'description', 'category', 'department', 'durationMin', 'status', 'assignedTo', 'blocks', 'updatedAt'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 160
+          && request.resource.data.status in ['draft', 'published', 'archived']
+          && request.resource.data.assignedTo is list
+          && request.resource.data.blocks is list;
+
+        allow delete: if isAdmin(orgId);
+
+        // Quiz answer keys live outside the training document so employees can never read them.
+        match /answers/{blockId} {
+          allow read, write: if isEmployer(orgId);
+        }
+
+        // Private grading map used by the completion rules above. Employers maintain it
+        // when saving a module; employees have no read or write access.
+        match /grading/{gradingId} {
+          allow read, write: if isEmployer(orgId);
+        }
+      }
+
+      /* --- Reusable templates (employer-only: may contain quiz answer keys) */
+      match /templates/{templateId} {
+        allow read: if isEmployer(orgId);
+        allow create, update, delete: if isEmployer(orgId);
+      }
+
+      /* --- Activity log (cross-module history) ---------------------------- */
+      match /activityLog/{entryId} {
+        allow get, list: if isEmployer(orgId)
+          || (isMember(orgId) && myEmpId(orgId) != null && resource.data.empId == myEmpId(orgId));
+
+        allow create: if (
+            // Employers may record manual notes for anyone in the organization.
+            (isEmployer(orgId)
+              && request.resource.data.actorUid == request.auth.uid
+              && request.resource.data.type in ['training', 'task', 'goal', 'feedback', 'team', 'system'])
+            // Employees may only self-log their own training/task/goal events.
+            || (isMember(orgId)
+              && myEmpId(orgId) != null
+              && request.resource.data.empId == myEmpId(orgId)
+              && request.resource.data.actorUid == request.auth.uid
+              && request.resource.data.type in ['training', 'task', 'goal'])
+          )
+          && request.resource.data.keys().hasAll(['empId', 'type', 'text', 'date', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['empId', 'type', 'text', 'date', 'actorUid', 'createdAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500
+          && isDateString(request.resource.data.date)
+          && request.resource.data.createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+
+      /* --- Departments (first-class team structure) ----------------------- */
+      match /departments/{departmentId} {
+        allow read: if isMember(orgId);
+
+        allow create: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['name', 'description', 'createdBy', 'createdAt'])
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 300;
+
+        allow update: if isEmployer(orgId)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 300;
+
+        allow delete: if isAdmin(orgId);
+      }
+
+      /* --- Groups (cross-functional collections of members) --------------- */
+      match /groups/{groupId} {
+        allow read: if isMember(orgId);
+
+        allow create: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['name', 'description', 'memberEmployeeIds', 'createdBy', 'createdAt'])
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 300
+          && request.resource.data.memberEmployeeIds is list
+          && request.resource.data.memberEmployeeIds.size() <= 200;
+
+        allow update: if isEmployer(orgId)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 300
+          && request.resource.data.memberEmployeeIds is list
+          && request.resource.data.memberEmployeeIds.size() <= 200;
+
+        allow delete: if isAdmin(orgId);
+      }
+
+      /* --- Projects (workstreams with per-member project roles) ----------- */
+      match /projects/{projectId} {
+        allow read: if isMember(orgId);
+
+        allow create: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['name', 'description', 'status', 'memberEmployeeIds', 'memberRoles', 'createdBy', 'createdAt'])
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 500
+          && request.resource.data.status in ['active', 'paused', 'completed']
+          && request.resource.data.memberEmployeeIds is list
+          && request.resource.data.memberEmployeeIds.size() <= 200
+          && request.resource.data.memberRoles is map;
+
+        allow update: if isEmployer(orgId)
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 500
+          && request.resource.data.status in ['active', 'paused', 'completed']
+          && request.resource.data.memberEmployeeIds is list
+          && request.resource.data.memberEmployeeIds.size() <= 200
+          && request.resource.data.memberRoles is map;
+
+        allow delete: if isAdmin(orgId);
+      }
+
+      /* --- Spaces (All-Hands, department/team/leads restricted) ----------- */
+      match /spaces/{spaceId} {
+        allow get: if isMember(orgId) && canSeeSpaceData(orgId, resource.data);
+
+        allow list: if isEmployer(orgId)
+          || (isMember(orgId) && (
+               resource.data.access == 'all'
+               || (resource.data.access == 'department' && myDeptIs(orgId, resource.data.accessValue))
+               || (resource.data.access == 'team' && myTeamIs(orgId, resource.data.accessValue))
+             ));
+
+        allow create, update: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['name', 'description', 'access', 'createdBy', 'createdAt'])
+          && request.resource.data.access in ['all', 'leads', 'department', 'team']
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80;
+
+        allow delete: if isAdmin(orgId);
+
+        match /announcements/{announcementId} {
+          allow read: if canAccessSpace(orgId, spaceId);
+
+          allow create: if isEmployer(orgId) && canAccessSpace(orgId, spaceId)
+            && request.resource.data.keys().hasAll(['title', 'body', 'author', 'authorUid', 'date', 'createdAt'])
+            && request.resource.data.authorUid == request.auth.uid
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 180
+            && request.resource.data.body is string
+            && request.resource.data.body.size() > 0
+            && request.resource.data.body.size() <= 6000
+            && request.resource.data.createdAt == request.time;
+
+          allow update: if isEmployer(orgId) && canAccessSpace(orgId, spaceId)
+            && request.resource.data.authorUid == resource.data.authorUid
+            && request.resource.data.createdAt == resource.data.createdAt;
+
+          allow delete: if isAdmin(orgId);
+        }
+
+        match /docs/{docId} {
+          allow read: if canAccessSpace(orgId, spaceId);
+
+          allow create: if isEmployer(orgId) && canAccessSpace(orgId, spaceId)
+            && request.resource.data.keys().hasAll(['title', 'folder', 'format', 'authorUid', 'createdAt'])
+            && request.resource.data.authorUid == request.auth.uid
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 180
+            && request.resource.data.createdAt == request.time;
+
+          allow update: if isEmployer(orgId) && canAccessSpace(orgId, spaceId)
+            && request.resource.data.authorUid == resource.data.authorUid
+            && request.resource.data.createdAt == resource.data.createdAt;
+
+          allow delete: if isAdmin(orgId);
+        }
+
+        match /folders/{folderId} {
+          allow read: if canAccessSpace(orgId, spaceId);
+
+          allow create: if isEmployer(orgId) && canAccessSpace(orgId, spaceId)
+            && request.resource.data.keys().hasAll(['name', 'parentId', 'createdBy', 'createdAt'])
+            && request.resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.name is string
+            && request.resource.data.name.size() > 0
+            && request.resource.data.name.size() <= 80
+            && (request.resource.data.parentId == null || request.resource.data.parentId is string);
+
+          allow update: if isEmployer(orgId) && canAccessSpace(orgId, spaceId);
+          allow delete: if isAdmin(orgId) || isEmployer(orgId);
+        }
+
+        match /notes/{noteId} {
+          allow read: if canAccessSpace(orgId, spaceId);
+
+          allow create: if canAccessSpace(orgId, spaceId)
+            && request.resource.data.keys().hasAll(['title', 'body', 'authorUid', 'author', 'createdAt'])
+            && request.resource.data.authorUid == request.auth.uid
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 140
+            && request.resource.data.body is string
+            && request.resource.data.body.size() <= 4000
+            && request.resource.data.createdAt == request.time;
+
+          allow update: if canAccessSpace(orgId, spaceId)
+            && (isEmployer(orgId) || request.auth.uid == resource.data.authorUid)
+            && request.resource.data.keys().hasAll(['title', 'body', 'authorUid', 'author', 'createdAt'])
+            && request.resource.data.keys().hasOnly(['title', 'body', 'authorUid', 'author', 'createdAt', 'updatedAt'])
+            && request.resource.data.authorUid == resource.data.authorUid
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.title is string
+            && request.resource.data.title.size() > 0
+            && request.resource.data.title.size() <= 140
+            && request.resource.data.body is string
+            && request.resource.data.body.size() <= 4000;
+
+          allow delete: if isAdmin(orgId) || (canAccessSpace(orgId, spaceId) && request.auth.uid == resource.data.authorUid);
+        }
+      }
+
+      /* --- Chat channels & messages --------------------------------------- */
+      match /channels/{channelId} {
+        allow get: if isMember(orgId) && (
+          isEmployer(orgId)
+          || resource.data.isOrgWide == true
+          || (myEmpId(orgId) != null && myEmpId(orgId) in resource.data.memberEmployeeIds)
+        );
+
+        allow list: if isEmployer(orgId)
+          || (isMember(orgId)
+              && (resource.data.isOrgWide == true
+                  || (myEmpId(orgId) != null && myEmpId(orgId) in resource.data.memberEmployeeIds)));
+
+        allow create, update: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['name', 'kind', 'topic', 'isOrgWide', 'memberEmployeeIds', 'createdBy', 'createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.memberEmployeeIds is list;
+
+        allow delete: if isAdmin(orgId);
+
+        match /messages/{messageId} {
+          allow read: if canAccessChannel(orgId, channelId);
+
+          allow create: if canAccessChannel(orgId, channelId)
+            && request.resource.data.keys().hasAll(['senderUid', 'senderEmployeeId', 'senderName', 'text', 'createdAt'])
+            && request.resource.data.keys().hasOnly(['senderUid', 'senderEmployeeId', 'senderName', 'senderRole', 'text', 'attachment', 'replyTo', 'createdAt'])
+            && request.resource.data.senderUid == request.auth.uid
+            && (
+                 (myEmpId(orgId) != null && request.resource.data.senderEmployeeId == myEmpId(orgId))
+                 || (isEmployer(orgId) && request.resource.data.senderEmployeeId == null)
+               )
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 4000
+            && request.resource.data.createdAt == request.time
+            && (!('replyTo' in request.resource.data)
+                || request.resource.data.replyTo == null
+                || (request.resource.data.replyTo is string && request.resource.data.replyTo.size() <= 120))
+            && (!('attachment' in request.resource.data)
+                || request.resource.data.attachment == null
+                || (request.resource.data.attachment.name is string && request.resource.data.attachment.name.size() <= 200));
+
+          allow update: if false;
+          allow delete: if canAccessChannel(orgId, channelId)
+            && (resource.data.senderUid == request.auth.uid || isAdmin(orgId));
+        }
+      }
+
+      /* --- Calendar events (employers manage; all members view) ------------ */
+      match /events/{eventId} {
+        allow read: if isMember(orgId);
+        allow create, update: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['title', 'type', 'date', 'start', 'end', 'participants'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 140
+          && isDateString(request.resource.data.date)
+          && request.resource.data.start is string
+          && request.resource.data.end is string
+          && request.resource.data.end > request.resource.data.start
+          && request.resource.data.participants is list;
+        allow delete: if isAdmin(orgId);
+      }
+
+      /* --- Tasks / workload ------------------------------------------------ */
+      match /tasks/{taskId} {
+        allow get, list: if isEmployer(orgId)
+          || (isMember(orgId) && myEmpId(orgId) != null && resource.data.assigneeId == myEmpId(orgId));
+
+        allow create: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['title', 'description', 'assigneeId', 'team', 'priority', 'status', 'deadline'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 160
+          && request.resource.data.status == 'todo'
+          && request.resource.data.priority in ['low', 'normal', 'medium', 'high']
+          && isDateString(request.resource.data.deadline);
+
+        // Employers can edit anything; assignees may only move their own task between statuses.
+        allow update: if isEmployer(orgId)
+          || (isMember(orgId)
+              && myEmpId(orgId) != null
+              && resource.data.assigneeId == myEmpId(orgId)
+              && request.resource.data.assigneeId == resource.data.assigneeId
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+              && request.resource.data.status in ['todo', 'in_progress', 'done']);
+
+        allow delete: if isAdmin(orgId);
+      }
+
+      /* --- Notifications (employer-authored; per-user read markers) -------- */
+      match /notifications/{notificationId} {
+        allow get, list: if isEmployer(orgId)
+          || (isMember(orgId) && (
+               resource.data.visibleTo == 'all'
+               || (resource.data.visibleTo == 'employee'
+                   && myEmpId(orgId) != null
+                   && resource.data.recipientEmployeeId == myEmpId(orgId))
+             ));
+
+        allow create: if isEmployer(orgId)
+          && request.resource.data.keys().hasAll(['category', 'title', 'detail', 'route', 'visibleTo', 'createdAt', 'createdBy'])
+          && request.resource.data.keys().hasOnly(['category', 'title', 'detail', 'route', 'targetId', 'visibleTo', 'recipientEmployeeId', 'createdAt', 'createdBy'])
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.visibleTo in ['all', 'employer', 'employee']
+          && (request.resource.data.visibleTo != 'employee'
+              || (request.resource.data.get('recipientEmployeeId', null) is string
+                  && request.resource.data.recipientEmployeeId.size() > 0))
+          && request.resource.data.category is string
+          && request.resource.data.category.size() > 0
+          && request.resource.data.category.size() <= 40
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 160
+          && request.resource.data.detail is string
+          && request.resource.data.detail.size() <= 500
+          && request.resource.data.route is string
+          && request.resource.data.route.size() > 0
+          && request.resource.data.route.size() <= 40;
+
+        allow update, delete: if false;
+
+        match /reads/{uid} {
+          allow read: if isSelf(uid) || isEmployer(orgId);
+          allow create, update: if isSelf(uid)
+            && request.resource.data.keys().hasOnly(['readAt'])
+            && request.resource.data.readAt == request.time;
+          allow delete: if isSelf(uid);
+        }
+      }
+
+      /* --- Invitations (reserved; employer read only) ---------------------- */
+      match /invites/{inviteId} {
+        allow read: if isAdmin(orgId);
+        allow write: if false;
+      }
+    }
+
+    /* ---------------------------------------------------------------
+       Collection-group lookups used by the Spark-mode client
+       --------------------------------------------------------------- */
+
+    // "Which organizations do I belong to?" — only the caller's own membership docs.
+    match /{path=**}/members/{uid} {
+      allow list: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // "Is there a pending invitation for my verified email?" — only the caller's own record.
+    match /{path=**}/employees/{employeeId} {
+      allow list: if hasVerifiedEmail() && resource.data.email == request.auth.token.email;
+    }
+
+    /* Everything not matched above is denied by default. */
+  }
+}

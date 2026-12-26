@@ -1,0 +1,503 @@
+/* Worksemble Custom Form Widgets — list selects, date picker, time picker */
+
+.ws-field {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.ws-field.ws-inline {
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.ws-native {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+}
+
+.ws-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.ws-inline > .ws-control {
+  width: auto;
+}
+
+.ws-control-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-control.is-placeholder .ws-control-text {
+  color: var(--muted);
+}
+
+.ws-control-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.ws-control[aria-expanded="true"] {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+
+.ws-chevron {
+  transition: transform var(--transition);
+}
+
+.ws-control[aria-expanded="true"] .ws-chevron {
+  transform: rotate(180deg);
+  color: var(--blue);
+}
+
+.ws-control:disabled {
+  cursor: not-allowed;
+}
+
+/* Shared popover shell (fixed so modals and scroll containers never clip it) */
+.ws-popover {
+  position: fixed;
+  z-index: 110;
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(15, 23, 38, 0.18), 0 2px 8px rgba(15, 23, 38, 0.08);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  animation: ws-pop-in 0.13s ease-out;
+}
+
+body.dark .ws-popover {
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+@keyframes ws-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-popover { animation: none; }
+  .ws-chevron { transition: none; }
+}
+
+/* List select menu */
+.ws-select-menu {
+  max-height: 300px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-option {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-option-check {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--blue);
+}
+
+.ws-option:hover,
+.ws-option.is-active {
+  background: var(--soft);
+}
+
+.ws-option.is-selected {
+  color: var(--blue);
+  font-weight: 650;
+  background: var(--blue-soft);
+}
+
+.ws-option.is-selected.is-active {
+  background: color-mix(in srgb, var(--blue-soft) 78%, var(--blue) 8%);
+}
+
+.ws-menu-empty {
+  padding: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Calendar popover */
+.ws-cal {
+  width: 316px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+}
+
+.ws-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.ws-cal-nav {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.ws-cal-nav:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.ws-cal-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+button.ws-cal-title {
+  cursor: pointer;
+}
+
+button.ws-cal-title:hover {
+  background: var(--soft);
+}
+
+button.ws-cal-title svg {
+  color: var(--muted);
+}
+
+.ws-cal-weekdays,
+.ws-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+
+.ws-cal-weekdays {
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ws-cal-weekdays span {
+  padding: 4px 0;
+}
+
+.ws-cal-day {
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.ws-cal-day:hover:not(:disabled) {
+  background: var(--soft);
+}
+
+.ws-cal-day.is-outside {
+  color: var(--muted);
+  opacity: 0.62;
+}
+
+.ws-cal-day.is-today {
+  box-shadow: inset 0 0 0 1px var(--blue-border);
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.ws-cal-day.is-selected,
+.ws-cal-day.is-selected:hover:not(:disabled) {
+  background: var(--blue);
+  color: #FFFFFF;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(40, 87, 197, 0.35);
+}
+
+.ws-cal-day.is-selected.is-today {
+  box-shadow: 0 2px 8px rgba(40, 87, 197, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.ws-cal-day:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.ws-cal-jump {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ws-cal-jump-btn {
+  height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ws-cal-jump-btn:hover {
+  background: var(--soft);
+}
+
+.ws-cal-jump-btn.is-today {
+  box-shadow: inset 0 0 0 1px var(--blue-border);
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.ws-cal-jump-btn.is-selected,
+.ws-cal-jump-btn.is-selected:hover {
+  background: var(--blue);
+  color: #FFFFFF;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(40, 87, 197, 0.35);
+}
+
+.ws-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.ws-cal-foot-btn {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--blue);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ws-cal-foot-btn:hover:not(:disabled) {
+  background: var(--blue-soft);
+}
+
+.ws-cal-foot-btn.primary {
+  background: var(--blue-soft);
+}
+
+.ws-cal-foot-btn.primary:hover:not(:disabled) {
+  background: var(--blue);
+  color: #FFFFFF;
+}
+
+.ws-cal-foot-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Time picker popover */
+.ws-time-pop {
+  width: 304px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+}
+
+.ws-time-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.82fr;
+  gap: 6px;
+  height: 214px;
+}
+
+.ws-time-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 3px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--soft) 55%, transparent);
+  scrollbar-width: thin;
+}
+
+.ws-time-col::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ws-time-col::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 99px;
+}
+
+.ws-time-opt {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ws-time-opt:hover {
+  background: var(--soft);
+}
+
+.ws-time-opt.is-selected,
+.ws-time-opt.is-selected:hover {
+  background: var(--blue);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.ws-time-period .ws-time-opt {
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.ws-time-opt.is-selected {
+  color: #FFFFFF;
+}
+
+.ws-time-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.ws-time-preview {
+  padding-left: 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ws-time-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Shared focus rings */
+.ws-cal-nav:focus-visible,
+.ws-cal-title:focus-visible,
+.ws-cal-day:focus-visible,
+.ws-cal-jump-btn:focus-visible,
+.ws-cal-foot-btn:focus-visible,
+.ws-time-opt:focus-visible,
+.ws-option:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .ws-cal { width: min(320px, calc(100vw - 16px)); }
+  .ws-cal-day { height: 36px; }
+  .ws-option { min-height: 38px; }
+}

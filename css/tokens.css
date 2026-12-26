@@ -1,0 +1,68 @@
+/* Worksemble Design Tokens — Triadic SaaS Identity (Blue, Yellow, Red) */
+:root {
+  /* Core Triadic Palette */
+  --blue: #2857C5;
+  --blue-hover: #1E46A8;
+  --blue-soft: #EEF3FC;
+  --blue-border: #CFDEF9;
+
+  --yellow: #F2C94C;
+  --yellow-ink: #845D00;
+  --yellow-soft: #FEF8E4;
+  --yellow-border: #F7E3A3;
+
+  --red: #E45B55;
+  --red-ink: #AE312C;
+  --red-soft: #FDECEC;
+  --red-border: #F8CDCB;
+
+  /* Neutrals & Surfaces */
+  --navy: #17243B;
+  --navy-elevated: #213250;
+  --navy-border: #2E4266;
+
+  --bg: #F5F7FA;
+  --surface: #FFFFFF;
+  --soft: #EEF2F7;
+  --ink: #202B3C;
+  --ink-2: #46546B;
+  --muted: #758195;
+  --border: #E4E9F0;
+
+  /* Functional Success (completion indicators only) */
+  --success: #168A5C;
+  --success-soft: #E8F6F0;
+
+  /* Radii & Shadows */
+  --r-sm: 9px;
+  --r-md: 13px;
+  --r-lg: 17px;
+  --shadow-sm: 0 2px 8px rgba(23, 36, 59, 0.04);
+  --shadow-md: 0 8px 24px rgba(23, 36, 59, 0.06);
+  --shadow-lg: 0 20px 50px rgba(23, 36, 59, 0.14);
+
+  /* Typography */
+  --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  --transition: 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+body.dark {
+  --bg: #0F1726;
+  --surface: #172236;
+  --soft: #202E48;
+  --ink: #EDF2FA;
+  --ink-2: #C4CFE0;
+  --muted: #8E9CB3;
+  --border: #2A3A57;
+  --blue-soft: rgba(40, 87, 197, 0.2);
+  --blue-border: rgba(92, 138, 240, 0.35);
+  --yellow-soft: rgba(242, 201, 76, 0.14);
+  --yellow-ink: #F7D877;
+  --yellow-border: rgba(242, 201, 76, 0.32);
+  --red-soft: rgba(228, 91, 85, 0.16);
+  --red-ink: #F28B86;
+  --red-border: rgba(228, 91, 85, 0.35);
+  --success-soft: rgba(22, 138, 92, 0.18);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 8px 26px rgba(0, 0, 0, 0.28);
+}
