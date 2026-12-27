@@ -2,7 +2,8 @@
  *
  * Self-contained views rendered into #app while no workspace session is active:
  *   sign in, password reset, 3-step sign-up wizard (Account → Account type → Profile),
- *   and a "finish onboarding" form for Auth accounts that have no tenant membership yet.
+ *   a "finish setup" form for Auth accounts whose profile or workspace is missing,
+ *   and a setup notice when the Firebase environment variables are missing.
  *
  * Real Firebase Auth + Firestore writes happen here (via ./auth.js and ./workspace.js);
  * app.js owns session loading and switches to the application shell once a workspace exists.
@@ -11,6 +12,7 @@ import {
   signInWithEmail,
   createAuthAccount,
   resendPasswordReset,
+  sendAccountVerification,
   signOutAccount,
   friendlyAuthError
 } from './auth.js';
@@ -20,9 +22,15 @@ import {
   TEAM_SIZE_OPTIONS
 } from './workspace.js';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USERNAME_RE = /^[a-zA-Z0-9._-]{2,40}$/;
-const ACCOUNT_TYPES = ['individual', 'organization'];
+import { isUsernameAvailable, usernameTakenError } from './usernames.js';
+import {
+  ACCOUNT_TYPES,
+  USERNAME_HINT,
+  isValidEmail,
+  validateIdentity,
+  validateRegistration,
+  validateWorkspaceChoice
+} from './profile-model.ts';
 
 function esc(value) {
   return window.Worksemble.UI.esc(value);
@@ -35,7 +43,6 @@ const DEFAULT_VALUES = {
   firstName: '',
   lastName: '',
   birthDate: '',
-  fullName: '',
   username: '',
   email: '',
   password: '',
@@ -53,13 +60,9 @@ function fullNameOf(values) {
     .join(' ');
 }
 
-function isValidBirthDate(value) {
-  const text = String(value || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
-  const date = new Date(`${text}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return false;
-  const today = new Date();
-  return date <= today && date.getFullYear() >= today.getFullYear() - 120;
+function todayISO() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
 function freshSignup() {
@@ -85,7 +88,7 @@ let activeUser = null;
 let signin = { email: '', password: '', error: '', busy: false };
 let resetState = { email: '', error: '', sent: false, busy: false };
 let signup = freshSignup();
-let onboarding = { values: { ...DEFAULT_VALUES, accountType: '' }, errors: {}, error: '', busy: false };
+let onboarding = { values: { ...DEFAULT_VALUES, accountType: '' }, errors: {}, error: '', busy: false, profileOnly: false, lockType: false };
 let screen = { title: '', message: '' };
 
 /* ------------------------------------------------------------------ */
@@ -146,18 +149,30 @@ function passwordField({ id, name, label, value = '', error = '', autocomplete =
   `;
 }
 
-function selectField({ id, name, label, value = '', options, placeholder = '', error = '', hint = '' }) {
+function selectField({ id, name, label, value = '', options, placeholder = '' }) {
   return `
     <div class="auth-field">
       <label class="field-label" for="${id}">${esc(label)}</label>
-      <select class="field ${error ? 'invalid' : ''}" id="${id}" name="${name}" required ${error ? 'aria-invalid="true"' : ''}>
-        ${placeholder ? `<option value="" disabled ${value ? '' : 'selected'}>${esc(placeholder)}</option>` : ''}
+      <select class="field" id="${id}" name="${name}">
+        <option value="">${esc(placeholder)}</option>
         ${options.map(opt => `<option value="${esc(opt)}" ${value === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
       </select>
-      ${hint ? `<div class="auth-hint">${esc(hint)}</div>` : ''}
-      ${fieldError({ [name]: error }, name)}
     </div>
   `;
+}
+
+function identityFields(prefix, v, e) {
+  return `
+    <div class="auth-grid-2">
+      ${textField({ id: `${prefix}-first-name`, name: 'firstName', label: 'First name', value: v.firstName, error: e.firstName, autocomplete: 'given-name', placeholder: 'e.g. Alex', extra: 'maxlength="60"' })}
+      ${textField({ id: `${prefix}-last-name`, name: 'lastName', label: 'Last name', value: v.lastName, error: e.lastName, autocomplete: 'family-name', placeholder: 'e.g. Morgan', extra: 'maxlength="60"' })}
+    </div>
+    ${textField({ id: `${prefix}-birthdate`, name: 'birthDate', label: 'Date of birth', type: 'date', value: v.birthDate, error: e.birthDate, autocomplete: 'bday', hint: 'Private. Only you can see it.', extra: `max="${todayISO()}"` })}
+  `;
+}
+
+function usernameField(prefix, v, e) {
+  return textField({ id: `${prefix}-username`, name: 'username', label: 'Username', value: v.username, error: e.username, autocomplete: 'username', placeholder: 'e.g. alex.morgan', hint: USERNAME_HINT, extra: 'maxlength="40" autocapitalize="none" spellcheck="false"' });
 }
 
 function typeCards(selected, errors) {
@@ -188,66 +203,6 @@ function typeCards(selected, errors) {
 /* Validation                                                          */
 /* ------------------------------------------------------------------ */
 
-function validateAccount(values) {
-  const errors = {};
-  const firstName = String(values.firstName || '').trim();
-  const lastName = String(values.lastName || '').trim();
-  const username = String(values.username || '').trim();
-  const email = String(values.email || '').trim();
-  const password = String(values.password || '');
-  const confirm = String(values.confirm || '');
-
-  if (firstName.length < 1) errors.firstName = 'Enter your first name.';
-  else if (firstName.length > 60) errors.firstName = 'First name must be 60 characters or fewer.';
-
-  if (lastName.length < 1) errors.lastName = 'Enter your last name.';
-  else if (lastName.length > 60) errors.lastName = 'Last name must be 60 characters or fewer.';
-
-  if (!values.birthDate) errors.birthDate = 'Select your date of birth.';
-  else if (!isValidBirthDate(values.birthDate)) errors.birthDate = 'Enter a valid past date of birth.';
-
-  if (!USERNAME_RE.test(username)) errors.username = 'Username must be 2–40 characters using letters, numbers, dots, dashes or underscores.';
-
-  if (!EMAIL_RE.test(email)) errors.email = 'Enter a valid email address.';
-
-  if (password.length < 8) errors.password = 'Use at least 8 characters for your password.';
-  else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) errors.password = 'Include at least one letter and one number.';
-
-  if (confirm !== password) errors.confirm = 'Passwords do not match.';
-
-  return errors;
-}
-
-function validateProfile(values) {
-  const errors = {};
-  const isOrg = values.accountType === 'organization';
-  const fullName = String(values.fullName || '').trim();
-  const orgName = String(values.organizationName || '').trim();
-  const roleTitle = String(values.roleTitle || '').trim();
-
-  if (!ACCOUNT_TYPES.includes(values.accountType)) errors.accountType = 'Choose Individual or Organization to continue.';
-
-  if (fullName.length < 2) errors.fullName = 'Enter your name (at least 2 characters).';
-  else if (fullName.length > 120) errors.fullName = 'Name must be 120 characters or fewer.';
-
-  if (isOrg) {
-    if (orgName.length < 2) errors.organizationName = 'Enter your organization name (at least 2 characters).';
-    else if (orgName.length > 100) errors.organizationName = 'Organization name must be 100 characters or fewer.';
-  }
-
-  if (roleTitle.length > 100) errors.roleTitle = 'Role or title must be 100 characters or fewer.';
-
-  return errors;
-}
-
-function validateOnboarding(values) {
-  const errors = validateProfile(values);
-  if (!USERNAME_RE.test(String(values.username || '').trim())) {
-    errors.username = 'Username must be 2–40 characters using letters, numbers, dots, dashes or underscores.';
-  }
-  return errors;
-}
-
 function readForm(form) {
   const out = {};
   const fd = new FormData(form);
@@ -257,10 +212,7 @@ function readForm(form) {
   return out;
 }
 
-function fieldSelector() {
-  // First visibly invalid input or select in DOM order.
-  return '.field.invalid';
-}
+const FIRST_INVALID = '.field.invalid';
 
 /* ------------------------------------------------------------------ */
 /* Shared brand panel + shell                                          */
@@ -430,20 +382,18 @@ function renderSignupStep1() {
     </div>
     ${signup.error ? alertBox('red', signup.error) : ''}
     <form id="auth-signup-form" class="auth-form" novalidate>
+      ${identityFields('signup', v, e)}
       <div class="auth-grid-2">
-        ${textField({ id: 'signup-first-name', name: 'firstName', label: 'First name', value: v.firstName, error: e.firstName, autocomplete: 'given-name', placeholder: 'e.g. Alex' })}
-        ${textField({ id: 'signup-last-name', name: 'lastName', label: 'Last name', value: v.lastName, error: e.lastName, autocomplete: 'family-name', placeholder: 'e.g. Morgan' })}
-      </div>
-      ${textField({ id: 'signup-birthdate', name: 'birthDate', label: 'Date of birth', type: 'date', value: v.birthDate, error: e.birthDate, autocomplete: 'bday', extra: `max="${new Date().toISOString().slice(0, 10)}"` })}
-      <div class="auth-grid-2">
-        ${textField({ id: 'signup-username', name: 'username', label: 'Username', value: v.username, error: e.username, autocomplete: 'username', placeholder: 'e.g. alex.morgan', hint: 'Letters, numbers, dots, dashes or underscores.' })}
+        ${usernameField('signup', v, e)}
         ${textField({ id: 'signup-email', name: 'email', label: 'Work email', type: 'email', value: v.email, error: e.email, autocomplete: 'email', placeholder: 'you@company.com' })}
       </div>
       <div class="auth-grid-2">
         ${passwordField({ id: 'signup-password', name: 'password', label: 'Password', value: v.password, error: e.password, autocomplete: 'new-password', hint: 'At least 8 characters with a letter and a number.' })}
         ${passwordField({ id: 'signup-confirm', name: 'confirm', label: 'Confirm password', value: v.confirm, error: e.confirm, autocomplete: 'new-password' })}
       </div>
-      <button type="submit" class="btn full auth-submit">Continue ${icon('arrowRight', 15)}</button>
+      <button type="submit" class="btn full auth-submit" ${signup.busy ? 'disabled' : ''}>
+        ${signup.busy ? `${spinner()} Checking username...` : `Continue ${icon('arrowRight', 15)}`}
+      </button>
     </form>
     <div class="auth-switch">
       Already have an account? <button type="button" class="auth-link strong" data-action="auth-goto-signin">Sign in</button>
@@ -475,7 +425,7 @@ function renderSignupStep3() {
   const isOrg = signup.accountType === 'organization';
   const workspacePreview = isOrg
     ? (v.organizationName.trim() || 'Your organization')
-    : (v.fullName.trim() || 'Personal workspace');
+    : (fullNameOf(v) || 'Personal workspace');
 
   const profileFields = isOrg
     ? textField({ id: 'signup-org', name: 'organizationName', label: 'Organization name', value: v.organizationName, error: e.organizationName, autocomplete: 'organization', placeholder: 'e.g. Northline Group' })
@@ -526,34 +476,60 @@ function renderSignup() {
 function renderOnboarding() {
   const v = onboarding.values;
   const e = onboarding.errors;
+  const { profileOnly, lockType } = onboarding;
   const isOrg = v.accountType === 'organization';
+  const email = activeUser && activeUser.email ? activeUser.email : v.email;
+  const action = profileOnly ? 'Save profile' : 'Create workspace';
   return `
     <div class="auth-head compact">
       <span class="auth-eyebrow">One last step</span>
-      <h2>Finish setting up your workspace</h2>
-      <p>Signed in as <strong>${esc(activeUser && activeUser.email ? activeUser.email : v.email)}</strong>. Your account doesn't have a workspace yet — complete your profile to create one.</p>
+      <h2>${profileOnly ? 'Finish your profile' : 'Finish setting up your account'}</h2>
+      <p>Signed in as <strong>${esc(email)}</strong>. ${profileOnly
+        ? 'Your workspace is ready, but your profile is missing. Add the details below to continue.'
+        : "Your account doesn't have a workspace yet. Add the details below to create one."}</p>
     </div>
     ${onboarding.error ? alertBox('red', onboarding.error) : ''}
     <form id="auth-onboarding-form" class="auth-form" novalidate>
-      <div class="auth-field">
-        <span class="field-label required">Account type</span>
-        ${typeCards(v.accountType, e)}
-      </div>
-      <div class="auth-grid-2">
-        ${textField({ id: 'onboard-name', name: 'fullName', label: 'Full name', value: v.fullName, error: e.fullName, autocomplete: 'name', placeholder: 'e.g. Alex Morgan' })}
-        ${textField({ id: 'onboard-username', name: 'username', label: 'Username', value: v.username, error: e.username, autocomplete: 'username', placeholder: 'e.g. alex.morgan' })}
-      </div>
-      ${isOrg ? textField({ id: 'onboard-org', name: 'organizationName', label: 'Organization name', value: v.organizationName, error: e.organizationName, autocomplete: 'organization', placeholder: 'e.g. Northline Group' }) : ''}
-      <div class="auth-grid-2">
-        ${selectField({ id: 'onboard-field', name: 'field', label: 'Field / Industry', value: v.field, options: FIELD_OPTIONS, placeholder: 'Select your field...', error: e.field })}
-        ${selectField({ id: 'onboard-teamsize', name: 'teamSize', label: 'Team size', value: v.teamSize, options: TEAM_SIZE_OPTIONS, placeholder: 'Select team size...', error: e.teamSize })}
-      </div>
-      ${textField({ id: 'onboard-role', name: 'roleTitle', label: 'Your role / title', value: v.roleTitle, error: e.roleTitle, autocomplete: 'organization-title', placeholder: 'e.g. Founder, Operations Manager', required: false, hint: 'Optional.' })}
+      ${lockType ? '' : `
+        <div class="auth-field">
+          <span class="field-label required">Account type</span>
+          ${typeCards(v.accountType, e)}
+        </div>
+      `}
+      ${identityFields('onboard', v, e)}
+      ${usernameField('onboard', v, e)}
+      ${isOrg && !profileOnly ? `
+        ${textField({ id: 'onboard-org', name: 'organizationName', label: 'Organization name', value: v.organizationName, error: e.organizationName, autocomplete: 'organization', placeholder: 'e.g. Northline Group' })}
+        <div class="auth-grid-2">
+          ${selectField({ id: 'onboard-field', name: 'field', label: 'Industry (optional)', value: v.field, options: FIELD_OPTIONS, placeholder: 'Select an industry' })}
+          ${selectField({ id: 'onboard-teamsize', name: 'teamSize', label: 'Team size (optional)', value: v.teamSize, options: TEAM_SIZE_OPTIONS, placeholder: 'Select a team size' })}
+        </div>
+      ` : ''}
       <button type="submit" class="btn full auth-submit" ${onboarding.busy ? 'disabled' : ''}>
-        ${onboarding.busy ? `${spinner()} Creating your workspace...` : `Create workspace ${icon('check', 15)}`}
+        ${onboarding.busy ? `${spinner()} Saving...` : `${action} ${icon('check', 15)}`}
       </button>
       <button type="button" class="btn ghost full" data-action="auth-signout">Use a different account</button>
     </form>
+  `;
+}
+
+function renderUnconfigured() {
+  return `
+    <div class="auth-state">
+      <span class="auth-state-icon yellow">${icon('settings', 26)}</span>
+      <div class="auth-head compact">
+        <span class="auth-eyebrow">Setup needed</span>
+        <h2>Firebase is not connected</h2>
+        <p>Sign-up and sign-in are unavailable because this copy of Worksemble has no Firebase settings.</p>
+      </div>
+      <div class="auth-state-note">
+        Copy <code>.env.example</code> to <code>.env.local</code> in the folder you start the app from, fill in the
+        <code>VITE_FIREBASE_*</code> values, then restart the dev server. Git never copies <code>.env.local</code>, so every new clone needs its own.
+      </div>
+      <div class="auth-actions">
+        <button type="button" class="btn secondary grow" data-action="auth-open-demo">Explore the demo with sample data</button>
+      </div>
+    </div>
   `;
 }
 
@@ -602,6 +578,7 @@ function renderView() {
     case 'onboarding': return renderOnboarding();
     case 'disabled': return renderDisabled();
     case 'error': return renderError();
+    case 'unconfigured': return renderUnconfigured();
     case 'signin':
     default: return renderSignin();
   }
@@ -633,7 +610,7 @@ async function submitSignin(form) {
   signin.password = String(data.password || '');
   signin.error = '';
   notice = '';
-  if (!EMAIL_RE.test(signin.email)) {
+  if (!isValidEmail(signin.email)) {
     signin.error = 'Enter a valid email address.';
     render({ focusSelector: '#signin-email' });
     return;
@@ -647,6 +624,7 @@ async function submitSignin(form) {
   render();
   try {
     await signInWithEmail(signin.email, signin.password);
+    signin.password = '';
     // app.js onAuthChange listener loads the workspace and switches the screen.
   } catch (err) {
     signin.busy = false;
@@ -661,7 +639,7 @@ async function submitReset(form) {
   const data = readForm(form);
   resetState.email = String(data.email || '').trim();
   resetState.error = '';
-  if (!EMAIL_RE.test(resetState.email)) {
+  if (!isValidEmail(resetState.email)) {
     resetState.error = 'Enter a valid email address.';
     render({ focusSelector: '#reset-email' });
     return;
@@ -687,22 +665,31 @@ async function submitReset(form) {
   }
 }
 
-function submitSignup(form) {
+async function submitSignup(form) {
   if (signup.busy) return;
   const data = readForm(form);
 
   if (signup.step === 1) {
     signup.values = { ...signup.values, ...data };
-    signup.values.fullName = fullNameOf(signup.values);
-    const errors = validateAccount(signup.values);
-    signup.errors = errors;
+    signup.errors = validateRegistration(signup.values);
     signup.error = '';
-    if (Object.keys(errors).length) {
-      render({ focusSelector: fieldSelector(errors, ['fullName', 'username', 'email', 'password', 'confirm']) });
+    if (Object.keys(signup.errors).length) {
+      render({ focusSelector: FIRST_INVALID });
       return;
     }
-    signup.step = 2;
+    // Check the username before Firebase Auth creates anything. The rules still have the final say.
+    const attempt = signup;
+    attempt.busy = true;
     render();
+    try {
+      if (await isUsernameAvailable(attempt.values.username)) attempt.step = 2;
+      else attempt.errors.username = usernameTakenError().message;
+    } catch (err) {
+      console.error('[Worksemble] Username check failed:', err);
+      attempt.error = `We couldn't check that username. ${friendlyAuthError(err)}`;
+    }
+    attempt.busy = false;
+    if (view === 'signup' && signup === attempt) render({ focusSelector: attempt.errors.username ? FIRST_INVALID : '' });
     return;
   }
 
@@ -717,21 +704,17 @@ function submitSignup(form) {
       render();
       return;
     }
-    if (signup.accountType === 'individual' && !signup.values.teamSize) {
-      signup.values.teamSize = TEAM_SIZE_OPTIONS[0];
-    }
     signup.step = 3;
     render();
     return;
   }
 
-  // Step 3 — profile details
+  // Step 3: confirm (and name the organization)
   signup.values = { ...signup.values, ...data };
-  const errors = validateProfile({ ...signup.values, accountType: signup.accountType });
-  signup.errors = errors;
+  signup.errors = validateWorkspaceChoice({ accountType: signup.accountType, organizationName: signup.values.organizationName });
   signup.error = '';
-  if (Object.keys(errors).length) {
-    render({ focusSelector: fieldSelector(errors, ['organizationName', 'fullName', 'field', 'teamSize', 'roleTitle']) });
+  if (Object.keys(signup.errors).length) {
+    render({ focusSelector: FIRST_INVALID });
     return;
   }
   runSignup();
@@ -739,21 +722,11 @@ function submitSignup(form) {
 
 async function runSignup() {
   if (signup.busy) return;
-  const v = signup.values;
-  const isOrg = signup.accountType === 'organization';
-  const fullName = fullNameOf(v);
+  const { password, confirm: _confirm, ...details } = signup.values;
   const payload = {
-    email: String(v.email || '').trim().toLowerCase(),
-    username: String(v.username || '').trim(),
-    fullName,
-    firstName: String(v.firstName || '').trim(),
-    lastName: String(v.lastName || '').trim(),
-    birthDate: String(v.birthDate || '').trim(),
-    accountType: signup.accountType,
-    field: v.field,
-    teamSize: v.teamSize || (signup.accountType === 'individual' ? TEAM_SIZE_OPTIONS[0] : ''),
-    organizationName: isOrg ? String(v.organizationName || '').trim() : fullName,
-    roleTitle: String(v.roleTitle || '').trim()
+    ...details,
+    email: String(details.email || '').trim().toLowerCase(),
+    accountType: signup.accountType
   };
 
   signup.busy = true;
@@ -764,23 +737,30 @@ async function runSignup() {
   try {
     let user = signup.createdUser;
     if (!user) {
-      user = await createAuthAccount(payload.email, v.password, payload.fullName);
+      user = await createAuthAccount(payload.email, password, fullNameOf(payload));
       signup.createdUser = user;
     }
     await createWorkspaceForUser(user, payload);
+    // Best effort: the banner in the app offers to resend it.
+    sendAccountVerification(user).catch(err => console.warn('[Worksemble] Verification email was not sent:', err));
     if (callbacks.setAuthBusy) callbacks.setAuthBusy(false);
-    signup.busy = false;
+    signup = freshSignup(); // do not keep the password in memory
     mounted = false;
     if (callbacks.onAuthenticated) callbacks.onAuthenticated(user, { source: 'signup' });
   } catch (err) {
     if (callbacks.setAuthBusy) callbacks.setAuthBusy(false);
     signup.busy = false;
     console.error('[Worksemble] Sign-up failed:', err);
-    if (!signup.createdUser) {
-      signup.error = friendlyAuthError(err);
-    } else {
-      signup.error = `Your sign-in was created, but saving your workspace failed: ${friendlyAuthError(err)} Use "Retry saving workspace" to finish without creating a new account.`;
+    const user = signup.createdUser;
+    if (user && err.code === 'username-taken') {
+      // Someone claimed the name in the last few seconds: let the person pick another one.
+      signup = freshSignup();
+      AuthUI.showOnboarding(user, payload, { errors: { username: err.message } });
+      return;
     }
+    signup.error = user
+      ? `Your sign-in was created, but saving your profile failed: ${friendlyAuthError(err)} Use "Retry saving workspace" to finish without creating a new account.`
+      : friendlyAuthError(err);
     render();
   }
 }
@@ -789,12 +769,14 @@ async function submitOnboarding(form) {
   if (onboarding.busy || !activeUser) return;
   const data = readForm(form);
   const values = { ...onboarding.values, ...data };
-  const errors = validateOnboarding(values);
   onboarding.values = values;
-  onboarding.errors = errors;
+  onboarding.errors = {
+    ...validateIdentity(values),
+    ...(onboarding.profileOnly ? {} : validateWorkspaceChoice(values))
+  };
   onboarding.error = '';
-  if (Object.keys(errors).length) {
-    render({ focusSelector: fieldSelector(errors, ['organizationName', 'fullName', 'username', 'field', 'teamSize', 'roleTitle']) });
+  if (Object.keys(onboarding.errors).length) {
+    render({ focusSelector: FIRST_INVALID });
     return;
   }
 
@@ -802,18 +784,8 @@ async function submitOnboarding(form) {
   render();
   if (callbacks.setAuthBusy) callbacks.setAuthBusy(true);
   try {
-    const isOrg = values.accountType === 'organization';
-    const payload = {
-      email: String(values.email || activeUser.email || '').toLowerCase(),
-      username: String(values.username || '').trim(),
-      fullName: String(values.fullName || '').trim(),
-      accountType: values.accountType,
-      field: values.field,
-      teamSize: values.teamSize,
-      organizationName: isOrg ? String(values.organizationName || '').trim() : String(values.fullName || '').trim(),
-      roleTitle: String(values.roleTitle || '').trim()
-    };
-    await createWorkspaceForUser(activeUser, payload);
+    await createWorkspaceForUser(activeUser, values);
+    if (!activeUser.emailVerified) sendAccountVerification(activeUser).catch(() => {});
     if (callbacks.setAuthBusy) callbacks.setAuthBusy(false);
     onboarding.busy = false;
     mounted = false;
@@ -822,8 +794,9 @@ async function submitOnboarding(form) {
     if (callbacks.setAuthBusy) callbacks.setAuthBusy(false);
     onboarding.busy = false;
     console.error('[Worksemble] Onboarding failed:', err);
-    onboarding.error = friendlyAuthError(err);
-    render();
+    if (err.code === 'username-taken') onboarding.errors = { username: err.message };
+    else onboarding.error = friendlyAuthError(err);
+    render({ focusSelector: onboarding.errors.username ? FIRST_INVALID : '' });
   }
 }
 
@@ -834,21 +807,13 @@ async function submitOnboarding(form) {
 function pickType(type) {
   if (!ACCOUNT_TYPES.includes(type)) return;
   if (view === 'signup') {
-    const prev = signup.accountType;
     signup.accountType = type;
     delete signup.errors.accountType;
-    if (type === 'individual' && !signup.values.teamSize) signup.values.teamSize = TEAM_SIZE_OPTIONS[0];
-    if (type === 'organization' && prev !== 'organization' && signup.values.teamSize === TEAM_SIZE_OPTIONS[0]) signup.values.teamSize = '';
     signup.error = '';
     render();
   } else if (view === 'onboarding') {
-    const prev = onboarding.values.accountType;
     onboarding.values.accountType = type;
     delete onboarding.errors.accountType;
-    if (type === 'individual' && !onboarding.values.teamSize) onboarding.values.teamSize = TEAM_SIZE_OPTIONS[0];
-    if (type === 'organization' && prev !== 'organization' && onboarding.values.teamSize === TEAM_SIZE_OPTIONS[0]) onboarding.values.teamSize = '';
-    // Carry the signer's name into the organization name field as a helpful default.
-    if (type === 'organization' && !onboarding.values.organizationName) onboarding.values.organizationName = '';
     onboarding.error = '';
     render();
   }
@@ -873,7 +838,8 @@ async function authSignOut() {
     await signOutAccount();
     // app.js onAuthChange(null) shows the sign-in screen.
   } catch (err) {
-    showSignin({ notice: '' });
+    console.error('[Worksemble] Sign-out failed:', err);
+    AuthUI.showError('We couldn\'t sign you out', friendlyAuthError(err));
   }
 }
 
@@ -927,6 +893,9 @@ function onClick(e) {
       break;
     case 'auth-signout':
       authSignOut();
+      break;
+    case 'auth-open-demo':
+      if (callbacks.onOpenDemo) callbacks.onOpenDemo();
       break;
     case 'auth-retry-session':
       if (callbacks.onRetry) callbacks.onRetry();
@@ -1022,30 +991,41 @@ export const AuthUI = {
     render();
   },
 
-  showOnboarding(user, prefill = null) {
+  /** profileOnly: the workspace exists and only the profile is missing. */
+  showOnboarding(user, prefill = null, { profileOnly = false, errors = {} } = {}) {
     activeUser = user;
     mounted = true;
     view = 'onboarding';
     const base = prefill || {};
-    const email = user && user.email ? user.email : (base.email || '');
-    const fallbackName = base.fullName || (user && user.displayName) || '';
-    const local = String(email).split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 40);
-    const accountType = ACCOUNT_TYPES.includes(base.accountType) ? base.accountType : '';
+    const email = (user && user.email) || base.email || '';
+    const [authFirst = '', ...authRest] = String((user && user.displayName) || '').trim().split(/\s+/);
     onboarding = {
       values: {
-        fullName: fallbackName,
-        username: base.username || (local.length >= 2 ? local : ''),
+        ...DEFAULT_VALUES,
+        firstName: base.firstName || authFirst,
+        lastName: base.lastName || authRest.join(' '),
+        birthDate: base.birthDate || '',
+        username: base.username || '',
         email,
-        accountType,
+        accountType: ACCOUNT_TYPES.includes(base.accountType) ? base.accountType : '',
         organizationName: base.organizationName || '',
         field: base.field || '',
-        teamSize: base.teamSize || (accountType === 'individual' ? TEAM_SIZE_OPTIONS[0] : ''),
+        teamSize: base.teamSize || '',
         roleTitle: base.roleTitle || ''
       },
-      errors: {},
+      errors,
       error: '',
-      busy: false
+      busy: false,
+      profileOnly,
+      // A saved account type is permanent; membership alone never implies it.
+      lockType: Boolean(base.createdAt && base.accountType)
     };
+    render();
+  },
+
+  showUnconfigured() {
+    mounted = true;
+    view = 'unconfigured';
     render();
   },
 

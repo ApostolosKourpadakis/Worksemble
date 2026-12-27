@@ -93,7 +93,10 @@ const orgBlocks = matchBlocks(orgBody);
 
 /* Blanket access */
 const unconditional = [...firestoreRules.matchAll(/allow\s+[a-z,\s]+:\s*if\s+true\s*;/g)].map(m => m[0].trim());
-check('blanket', 'firestore.rules contains no unconditional `allow ... if true`', unconditional.length === 0, unconditional.join(' ; '));
+// The only public read is a single username reservation (no personal data), needed before an account exists.
+const publicUsernameGet = (firestoreRules.match(/match\s+\/usernames\/\{name\}\s*\{\s*allow get: if true;/g) || []).length;
+check('blanket', 'firestore.rules contains no unconditional `allow ... if true` (except username availability)',
+  publicUsernameGet === 1 && unconditional.length === 1, unconditional.join(' ; '));
 
 const signedInOnly = [...firestoreRules.matchAll(/allow\s+[a-z,\s]+:\s*if\s+(request\.auth\s*!=\s*null|signedIn\(\))\s*;/g)].map(m => m[0].trim());
 check('blanket', 'no rule allows access based only on being signed in', signedInOnly.length === 0, signedInOnly.join(' ; '));
@@ -122,6 +125,7 @@ check('org', 'members: writes go through guarded create/update/delete helpers (n
   && /allow\s+delete:\s*if\s+canDeleteMember\(orgId,\s*uid\)/.test(membersBlock.body));
 
 const expectedChildren = [
+  'departments/{departmentId}', 'groups/{groupId}', 'projects/{projectId}',
   'members/{uid}', 'employees/{employeeId}', 'hrPrivate/{employeeId}', 'growth/{employeeId}',
   'trainingProgress/{employeeId}', 'trainings/{trainingId}', 'templates/{templateId}', 'activityLog/{entryId}',
   'spaces/{spaceId}', 'channels/{channelId}', 'events/{eventId}', 'tasks/{taskId}',
@@ -148,8 +152,10 @@ check('guards', 'member deletes: owner deletes anyone else; admin only manager/e
 /* Employees */
 const empBlock = findBlock(orgBlocks, 'employees/{employeeId}');
 const empUpdate = empBlock?.body.split('allow update:')[1]?.split('allow delete:')[0] || '';
-check('employees', 'employees: create/delete restricted to admins', Boolean(empBlock) && /allow\s+create:\s*if\s+isAdmin\(orgId\)/.test(empBlock.body) && /allow\s+delete:\s*if\s+isAdmin\(orgId\)/.test(empBlock.body));
-check('employees', 'employees: self-service update limited to phone/location/avatarTone/updatedAt', Boolean(empBlock) && /isMyEmployee\(orgId,\s*employeeId\)[\s\S]*?hasOnly\(\[\s*'phone',\s*'location',\s*'avatarTone',\s*'updatedAt'\s*\]\)/.test(empBlock.body));
+check('employees', 'employees: create/delete restricted to admins (plus the founding owner record at sign-up)', Boolean(empBlock) && /allow\s+create:\s*if\s+\(isAdmin\(orgId\)\s*\|\|\s*isFoundingOwnerRecord\(orgId,\s*employeeId\)\)/.test(empBlock.body)
+  && /function\s+isFoundingOwnerRecord[\s\S]*?!exists\(orgRef\(orgId\)\)[\s\S]*?createdBy\s*==\s*request\.auth\.uid[\s\S]*?role\s*==\s*'owner'/.test(firestoreRules)
+  && /allow\s+delete:\s*if\s+isAdmin\(orgId\)/.test(empBlock.body));
+check('employees', 'employees: self-service update limited to contact details, picture, skills and certifications', Boolean(empBlock) && /isMyEmployee\(orgId,\s*employeeId\)[\s\S]*?hasOnly\(\[\s*'phone',\s*'location',\s*'avatarTone',\s*'photoURL',\s*'skills',\s*'certifications',\s*'updatedAt'\s*\]\)/.test(empBlock.body));
 const managerWhitelist = empUpdate.match(/isEmployer\(orgId\)[\s\S]*?hasOnly\(\[([^\]]*)\]\)/)?.[1] || '';
 check('employees', 'employees: managers cannot change authUid, email or invite fields', Boolean(empBlock) && managerWhitelist.length > 0
   && !['authUid', 'email', 'invitedRole', 'inviteStatus'].some(f => managerWhitelist.includes(`'${f}'`)));
@@ -256,7 +262,7 @@ check('users', 'users: profile fields are validated; accountType is an enum with
   /function\s+validUserProfileFields\(\)[\s\S]*?accountType\s+in\s+\['individual',\s*'organization'\][\s\S]*?teamSize\.size\(\)\s*<=\s*40[\s\S]*?organizationName\.size\(\)\s*<=\s*100/.test(firestoreRules));
 check('users', 'users: update whitelist allows profile fields, excludes email/accountType and caps memberships',
   Boolean(usersBlock)
-  && /hasOnly\(\[[\s\S]*?'username'[\s\S]*?'roleTitle'[\s\S]*?'memberships',\s*'updatedAt'\s*\]\)/.test(usersUpdate)
+  && /hasOnly\(\[[\s\S]*?'username'[\s\S]*?'roleTitle'[\s\S]*?'memberships',\s*'updatedAt'[\s\S]*?\]\)/.test(usersUpdate)
   && !/'email'/.test(usersUpdate) && !/'accountType'/.test(usersUpdate)
   && /request\.resource\.data\.email\s*==\s*resource\.data\.email/.test(usersUpdate)
   && /memberships\.size\(\)\s*<=\s*10/.test(usersUpdate)
@@ -264,10 +270,19 @@ check('users', 'users: update whitelist allows profile fields, excludes email/ac
 check('users', 'users: create is self-only with bounded profile fields and no role/org-membership fields',
   Boolean(usersBlock)
   && /allow\s+create:\s*if\s+isSelf\(uid\)/.test(usersCreate)
-  && /keys\(\)\.hasAll\(\['email',\s*'createdAt'\]\)/.test(usersCreate)
+  && /keys\(\)\.hasAll\(\['email',\s*'createdAt',\s*'firstName',\s*'lastName',\s*'username',\s*'usernameLower',\s*'birthDate',\s*'accountType'\]\)/.test(usersCreate)
+  && /claimsUsername\(\)/.test(usersCreate)
   && /'username'[\s\S]*?'accountType'[\s\S]*?'teamSize'[\s\S]*?'memberships'/.test(usersCreate)
   && /validUserProfileFields\(\)/.test(usersCreate)
   && !/'role'/.test(usersCreate));
+
+const usernamesBlock = findBlock(fsBlocks, 'usernames/{name}');
+check('users', 'usernames: never listed or updated; create and delete require profile ownership',
+  Boolean(usernamesBlock)
+  && /allow\s+list:\s*if\s+false\s*;/.test(usernamesBlock.body)
+  && /allow\s+update:\s*if\s+false\s*;/.test(usernamesBlock.body)
+  && /allow\s+create:[^;]*hasOnly\(\['createdAt'\]\)[^;]*getAfter\(userRef\(request\.auth\.uid\)\)/.test(usernamesBlock.body)
+  && /allow\s+delete:[^;]*get\(userRef\(request\.auth\.uid\)\)/.test(usernamesBlock.body));
 
 /* Collection-group discovery */
 check('discovery', 'collection-group members list is self-only', /match\s+\/\{path=\*\*\}\/members\/\{uid\}\s*\{[\s\S]*?resource\.data\.uid\s*==\s*request\.auth\.uid/.test(firestoreRules));

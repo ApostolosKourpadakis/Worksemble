@@ -137,13 +137,57 @@ service cloud.firestore {
       return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
 
+    // Profile pictures are small inline images because Cloud Storage needs a paid plan.
+    function validPhoto(photo) {
+      return photo == null || photo == ''
+        || (photo is string && photo.size() <= 500 && photo.matches('^https://.*'))
+        || (photo is string && photo.size() <= 60000 && photo.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    /* --- Unique usernames ----------------------------------------------- */
+
+    function userRef(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function usernameRef(name) {
+      return /databases/$(database)/documents/usernames/$(name);
+    }
+
+    // A profile may only take a username whose reservation is created in the same
+    // atomic write, so users/{uid}.usernameLower == name always proves ownership.
+    function claimsUsername() {
+      let d = request.resource.data;
+      return d.username is string
+        && d.username.matches('^[a-zA-Z0-9][a-zA-Z0-9._-]{1,39}$')
+        && d.usernameLower == d.username.lower()
+        && !exists(usernameRef(d.usernameLower))
+        && existsAfter(usernameRef(d.usernameLower));
+    }
+
+    function usernameUnchangedOrClaimed() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['username', 'usernameLower'])
+        || (!('usernameLower' in changed) && request.resource.data.username.lower() == resource.data.usernameLower)
+        || claimsUsername();
+    }
+
+    // Registration details may be corrected later but never blanked out.
+    function keepsRegistrationDetails() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return (!('firstName' in changed) || d.firstName.size() > 0)
+        && (!('lastName' in changed) || d.lastName.size() > 0)
+        && (!('birthDate' in changed) || d.birthDate.size() == 10);
+    }
+
     // Self-service signup profile fields (users/{uid}). These are display/profile
     // attributes only — authorization always reads organizations/{orgId}/members.
     function validUserProfileFields() {
       let d = request.resource.data;
       return (!('username' in d) || (d.username is string && d.username.size() >= 2 && d.username.size() <= 60))
         && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 120))
-        && (!('photoURL' in d) || d.photoURL == null || (d.photoURL is string && d.photoURL.size() <= 500))
+        && (!('photoURL' in d) || validPhoto(d.photoURL))
         && (!('accountType' in d) || d.accountType in ['individual', 'organization'])
         && (!('field' in d) || (d.field is string && d.field.size() <= 100))
         && (!('teamSize' in d) || (d.teamSize is string && d.teamSize.size() <= 40))
@@ -289,6 +333,16 @@ service cloud.firestore {
       return base && (bootstrap || staff || claim);
     }
 
+    // Sign-up writes the organization, owner membership and owner directory record in one
+    // batch, so the membership is only visible through getAfter(). Limited to brand-new organizations.
+    function isFoundingOwnerRecord(orgId, employeeId) {
+      return signedIn()
+        && !exists(orgRef(orgId))
+        && getAfter(orgRef(orgId)).data.createdBy == request.auth.uid
+        && getAfter(memberRef(orgId)).data.role == 'owner'
+        && getAfter(memberRef(orgId)).data.employeeId == employeeId;
+    }
+
     function canUpdateMember(orgId, uid) {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let base = request.resource.data.uid == resource.data.uid
@@ -326,32 +380,56 @@ service cloud.firestore {
 
       allow create: if isSelf(uid)
         && request.resource.data.keys().hasOnly([
-             'email', 'username', 'displayName', 'photoURL', 'accountType', 'field',
+             'email', 'username', 'usernameLower', 'displayName', 'photoURL', 'accountType', 'field',
              'teamSize', 'roleTitle', 'organizationName', 'memberships', 'createdAt', 'updatedAt',
              'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
              'professionalTitle', 'professionalField', 'skills', 'certifications',
              'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
            ])
-        && request.resource.data.keys().hasAll(['email', 'createdAt'])
-        && request.resource.data.email is string
-        && request.resource.data.email.size() <= 320
+        && request.resource.data.keys().hasAll(['email', 'createdAt', 'firstName', 'lastName', 'username', 'usernameLower', 'birthDate', 'accountType'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.firstName.size() > 0
+        && request.resource.data.lastName.size() > 0
+        && request.resource.data.birthDate.size() == 10
+        && claimsUsername()
         && request.resource.data.createdAt == request.time
         && validUserProfileFields()
         && (!('memberships' in request.resource.data) || request.resource.data.memberships.size() <= 10);
 
       allow update: if isSelf(uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-             'username', 'displayName', 'photoURL', 'field', 'teamSize', 'roleTitle',
+             'username', 'usernameLower', 'displayName', 'photoURL', 'field', 'teamSize', 'roleTitle',
              'organizationName', 'memberships', 'updatedAt',
              'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
              'professionalTitle', 'professionalField', 'skills', 'certifications',
              'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
            ])
         && request.resource.data.email == resource.data.email
+        && usernameUnchangedOrClaimed()
+        && keepsRegistrationDetails()
         && validUserProfileFields()
         && (!('memberships' in request.resource.data) || request.resource.data.memberships.size() <= 10);
 
       allow delete: if false;
+    }
+
+    /* ---------------------------------------------------------------
+       Username reservations: usernames/{lowercase username}
+       Readable one at a time so sign-up can check availability. They hold no
+       user id or personal data; ownership is proven by users/{uid}.usernameLower.
+       --------------------------------------------------------------- */
+
+    match /usernames/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time
+        && getAfter(userRef(request.auth.uid)).data.usernameLower == name;
+      allow update: if false;
+      allow delete: if signedIn()
+        && get(userRef(request.auth.uid)).data.usernameLower == name
+        && getAfter(userRef(request.auth.uid)).data.usernameLower != name;
     }
 
     /* ---------------------------------------------------------------
@@ -412,7 +490,7 @@ service cloud.firestore {
 
         allow list: if isMember(orgId);
 
-        allow create: if isAdmin(orgId)
+        allow create: if (isAdmin(orgId) || isFoundingOwnerRecord(orgId, employeeId))
           && request.resource.data.keys().hasAll(['name', 'title', 'department', 'team', 'roleLevel', 'status', 'email'])
           && request.resource.data.get('authUid', null) == null
           && request.resource.data.name is string
@@ -434,8 +512,9 @@ service cloud.firestore {
                  ]))
           || (isMyEmployee(orgId, employeeId)
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                   'phone', 'location', 'avatarTone', 'skills', 'certifications', 'updatedAt'
+                   'phone', 'location', 'avatarTone', 'photoURL', 'skills', 'certifications', 'updatedAt'
                  ])
+              && (!('photoURL' in request.resource.data) || (validPhoto(request.resource.data.photoURL) && !request.resource.data.photoURL.matches('^https:.*')))
               && (!('skills' in request.resource.data) || (request.resource.data.skills is list && request.resource.data.skills.size() <= 100))
               && (!('certifications' in request.resource.data) || (request.resource.data.certifications is list && request.resource.data.certifications.size() <= 100)))
           // A verified invitee links their own Auth account to the pending employee record.

@@ -8,13 +8,19 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "typecheck": "tsc -p .",
+    "lint": "eslint .",
+    "test:profile": "node --test scripts/test-profile.mjs",
     "firebase": "node scripts/run-firebase.mjs",
     "emulators": "node scripts/run-firebase.mjs emulators:start --project demo-worksemble",
     "emulators:ui": "node scripts/run-firebase.mjs emulators:start --project demo-worksemble --only auth,firestore,storage,functions,hosting",
     "seed": "node scripts/seed-firestore.mjs --project worksemble",
     "seed:emulator": "node scripts/run-firebase.mjs emulators:exec --only firestore,auth --project demo-worksemble \"node scripts/seed-firestore.mjs --emulator\"",
     "seed:remote": "node scripts/seed-firestore.mjs --project worksemble --with-demo-users",
+    "icons": "node scripts/generate-icons.mjs",
+    "test:pwa": "node scripts/test-pwa.mjs",
     "test:rules": "node scripts/run-firebase.mjs emulators:exec --only firestore --project demo-worksemble-test \"node scripts/test-rules.mjs\"",
+    "test:e2e": "node scripts/run-firebase.mjs emulators:exec --only auth,firestore --project demo-worksemble \"node scripts/test-auth-e2e.mjs\"",
     "test:functions": "node scripts/run-firebase.mjs emulators:exec --only firestore,auth,functions --project demo-worksemble-test \"node scripts/seed-firestore.mjs --emulator && node scripts/test-functions.mjs\"",
     "verify:rules": "node scripts/verify-rules.mjs",
     "smoke:live": "node scripts/smoke-live.mjs",
@@ -28,9 +34,16 @@
     "firebase": "^12.19.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@firebase/rules-unit-testing": "^5.0.0",
+    "eslint": "^10.17.0",
     "firebase-admin": "^14.7.0",
     "firebase-tools": "^15.40.0",
-    "vite": "^7.3.8"
+    "globals": "^17.15.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^7.3.8",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

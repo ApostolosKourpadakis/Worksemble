@@ -21,6 +21,9 @@ window.Worksemble.UI = (() => {
   function avatar(person, size = 36) {
     if (!person) return '';
     const tone = person.avatarTone || 'blue';
+    if (person.photoURL) {
+      return `<span class="avatar photo" style="width:${size}px;height:${size}px"><img src="${esc(person.photoURL)}" alt=""></span>`;
+    }
     return `<span class="avatar ${esc(tone)}" style="width:${size}px;height:${size}px;font-size:${Math.max(10, Math.round(size * 0.34))}px">${esc(person.initials || 'WS')}</span>`;
   }
 

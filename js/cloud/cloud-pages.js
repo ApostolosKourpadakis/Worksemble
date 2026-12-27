@@ -3,6 +3,8 @@
  * In cloud mode every number comes from Firestore (via state.cloud.dashboard);
  * in local demo mode Admin Home is computed from the labelled sample state.
  */
+import { USERNAME_HINT, profileCompletion } from './profile-model.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.CloudPages = (() => {
@@ -486,41 +488,75 @@ window.Worksemble.CloudPages = (() => {
   /* Cloud Profile & Settings                                            */
   /* ------------------------------------------------------------------ */
 
-  function profileMissingFields(profile) {
-    const p = profile || {};
-    const missing = [];
-    [
-      ['gender', 'Gender'],
-      ['nationality', 'Nationality'],
-      ['city', 'City of residence'],
-      ['professionalTitle', 'Professional title'],
-      ['professionalField', 'Professional field'],
-      ['educationLevel', 'Highest education level']
-    ].forEach(([key, label]) => {
-      if (!String(p[key] || '').trim()) missing.push(label);
-    });
-    const skills = Array.isArray(p.skills) ? p.skills : [];
-    if (!skills.length) missing.push('Skills');
-    return missing;
+  // Dismissing hides the reminder on this device for a week; it stops for good once the profile is complete.
+  const BANNER_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+  const bannerKey = state => `worksemble-profile-banner-${state.cloud.profile.uid}`;
+
+  function dismissProfileBanner(state) {
+    state.ui.profileBannerDismissed = true;
+    try { localStorage.setItem(bannerKey(state), String(Date.now())); } catch (e) { /* ignore */ }
+  }
+
+  function profileBannerSnoozed(state) {
+    if (state.ui.profileBannerDismissed) return true;
+    try {
+      return Date.now() - Number(localStorage.getItem(bannerKey(state)) || 0) < BANNER_SNOOZE_MS;
+    } catch (e) {
+      return false;
+    }
   }
 
   function profileCompletionBanner(state) {
-    if (!state.cloudMode) return '';
-    const p = (state.cloud && state.cloud.profile) || {};
-    const missing = profileMissingFields(p);
-    if (!missing.length) return '';
-    const preview = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` +${missing.length - 3} more` : '');
+    if (!state.cloudMode || !['admin_home', 'employee_hub'].includes(state.route)) return '';
+    const { percent, complete, missing } = profileCompletion(state.cloud.profile);
+    if (complete || profileBannerSnoozed(state)) return '';
+    const preview = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` and ${missing.length - 3} more` : '');
     return `
-      <div class="verify-banner" role="status">
+      <section class="verify-banner profile-banner" aria-label="Profile completion">
         <span class="verify-icon">${icon('profile', 18)}</span>
         <div class="grow">
-          <strong>Complete your profile</strong>
-          <span>Add the rest of your details (${esc(preview)}) so your team can find and understand you.</span>
+          <strong>Your profile is ${percent}% complete</strong>
+          <span>Still to add: ${esc(preview)}. You can fill these in any time and save as you go.</span>
+          <div class="progress" role="progressbar" aria-label="Profile completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>
         </div>
         <div class="row wrap">
           <button type="button" class="btn sm" data-action="complete-profile">Complete profile</button>
+          <button type="button" class="btn sm ghost" data-action="dismiss-profile-banner">Dismiss</button>
         </div>
-      </div>
+      </section>
+    `;
+  }
+
+  /** Read-only: these belong to the organization's own records and are never copied into the profile. */
+  function renderWorkRecords(state) {
+    const empId = state.cloud.membership && state.cloud.membership.employeeId;
+    const progress = (state.trainingProgress && state.trainingProgress[empId]) || {};
+    const trainings = Object.entries(progress)
+      .filter(([, record]) => record && record.completed)
+      .map(([id, record]) => ({
+        title: (state.trainings.find(t => t.id === id) || {}).title || 'Archived training',
+        meta: record.completedAt ? fmtLong(record.completedAt) : 'Completed'
+      }));
+    const tasks = (state.tasks || [])
+      .filter(t => empId && t.assigneeId === empId && t.status === 'done')
+      .map(t => ({ title: t.title, meta: t.completedAt ? fmtLong(t.completedAt) : 'Done' }));
+    const projects = (state.projects || [])
+      .filter(project => empId && (project.memberEmployeeIds || []).includes(empId))
+      .map(project => ({ title: project.name, meta: (project.memberRoles || {})[empId] || 'Viewer' }));
+    const group = (title, items, empty) => `
+      <h4 class="record-title">${title} <span>${items.length}</span></h4>
+      ${items.length
+        ? items.slice(0, 5).map(item => `<div class="list-row"><span>${esc(item.title)}</span><strong>${esc(item.meta)}</strong></div>`).join('')
+          + (items.length > 5 ? `<p class="record-empty">and ${items.length - 5} more</p>` : '')
+        : `<p class="record-empty">${empty}</p>`}
+    `;
+    return `
+      <section class="card" id="profile-work-records">
+        <div class="card-head"><div><h3>Work record</h3><p>Updated automatically from this workspace</p></div></div>
+        ${group('Project roles', projects, 'You are not on a project yet.')}
+        ${group('Trainings completed', trainings, 'Completed trainings appear here.')}
+        ${group('Tasks completed', tasks, 'Finished tasks appear here.')}
+      </section>
     `;
   }
 
@@ -534,7 +570,7 @@ window.Worksemble.CloudPages = (() => {
     const verified = !!p.emailVerified;
     const isEmployee = role === 'employee';
     const homeRoute = isEmployee ? 'employee_hub' : 'admin_home';
-    const person = { initials: initialsFromName(p.displayName), avatarTone: 'navy' };
+    const person = { initials: initialsFromName(p.displayName), avatarTone: 'navy', photoURL: p.photoURL };
 
     const summaryCard = `
       <section class="card">
@@ -584,120 +620,139 @@ window.Worksemble.CloudPages = (() => {
       .map(c => (typeof c === 'string' ? c : (c && c.name)))
       .filter(Boolean);
     const interestText = (Array.isArray(p.interests) ? p.interests : []).join(', ');
-    const missing = profileMissingFields(p);
-    const completionPct = Math.max(0, Math.min(100, Math.round(((7 - missing.length) / 7) * 100)));
-    const currentIndustry = p.field || org.industry || '';
+    const completion = profileCompletion(p);
+    const currentIndustry = p.field || '';
     const industryOptions = currentIndustry && !FIELD_OPTIONS.includes(currentIndustry)
       ? [currentIndustry, ...FIELD_OPTIONS]
       : FIELD_OPTIONS;
+    const ownEmp = (state.employees || []).find(e => e.id === ownEmpId) || null;
+    const ownDepartment = (ownEmp && ownEmp.department) || '';
+    const departments = Array.from(new Set([ownDepartment, ...(org.departments || [])].filter(Boolean)));
+
+    const input = (id, name, label, { max = 120, required = false, type = 'text', placeholder = '', hint = '', extra = '' } = {}) => `
+      <div class="field-block">
+        <label class="field-label ${required ? 'required' : ''}" for="${id}">${label}</label>
+        <input id="${id}" name="${name}" type="${type}" class="field" ${type === 'text' ? `maxlength="${max}"` : ''}
+          ${placeholder ? `placeholder="${esc(placeholder)}"` : ''} ${required ? 'aria-required="true"' : ''} ${extra} value="${esc(p[name] || '')}">
+        ${hint ? `<div class="form-hint">${esc(hint)}</div>` : ''}
+      </div>
+    `;
+    const select = (id, name, label, options, current) => `
+      <div class="field-block">
+        <label class="field-label" for="${id}">${label}</label>
+        <select id="${id}" name="${name}" class="field">
+          <option value="">Not specified</option>
+          ${options.map(o => `<option value="${esc(o)}" ${o === current ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        </select>
+      </div>
+    `;
+    const section = (key, title, subtitle, body) => {
+      const { done, total } = completion.sections[key];
+      return `
+        <section class="card profile-section" aria-labelledby="prof-sec-${key}">
+          <div class="card-head">
+            <div><h3 id="prof-sec-${key}">${title}</h3><p>${subtitle}</p></div>
+            <span class="badge ${done === total ? 'success' : 'yellow'}">${done} of ${total}</span>
+          </div>
+          ${body}
+        </section>
+      `;
+    };
 
     const detailsForm = `
-      <form id="profile-details-form" class="card">
-        <div class="card-head">
-          <div>
-            <h3>Profile details</h3>
-            <p>Shown to your team · ${missing.length ? `${missing.length} item${missing.length > 1 ? 's' : ''} still missing` : 'all set'}</p>
+      <form id="profile-details-form" class="stack" novalidate>
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h3>Edit profile</h3>
+              <p>${completion.complete ? 'Your profile is complete.' : `Still to add: ${esc(completion.missing.join(', '))}`}</p>
+            </div>
+            <span class="badge ${completion.complete ? 'success' : 'yellow'}">${completion.percent}% complete</span>
           </div>
-          <span class="badge ${missing.length ? 'yellow' : 'success'}">${completionPct}% complete</span>
-        </div>
-        <div class="progress" style="margin-bottom:18px"><span style="width:${completionPct}%"></span></div>
+          <div class="progress ${completion.complete ? 'success' : ''}"><span style="width:${completion.percent}%"></span></div>
+          <p class="form-hint">Your workspace can see your name, work email, department, picture, skills and certifications. Everything else here is private to you.</p>
+        </section>
 
-        <h3 style="font-size:14px;margin:0 0 10px">Personal</h3>
-        <div class="grid-2">
-          <div class="field-block">
-            <label class="field-label" for="prof-first">First name</label>
-            <input id="prof-first" name="firstName" class="field" maxlength="60" value="${esc(p.firstName || '')}">
+        ${section('personal', 'Personal information', 'Your account details and a little about you', `
+          <div class="field-block profile-photo">
+            <span id="prof-photo-preview">${avatar(person, 72)}</span>
+            <div>
+              <span class="field-label">Profile picture</span>
+              <div class="row wrap">
+                <label class="btn secondary sm" for="prof-photo-file">Choose picture</label>
+                <input id="prof-photo-file" type="file" accept="image/jpeg,image/png,image/webp" class="visually-hidden" aria-label="Choose a profile picture">
+                <button type="button" class="btn ghost sm" data-action="profile-photo-remove" ${p.photoURL ? '' : 'hidden'}>Remove</button>
+              </div>
+              <div class="form-hint">JPG, PNG or WebP. Cropped to a square.</div>
+            </div>
+            <input type="hidden" id="prof-photo" name="photoURL" value="${esc(p.photoURL || '')}">
           </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-last">Last name</label>
-            <input id="prof-last" name="lastName" class="field" maxlength="60" value="${esc(p.lastName || '')}">
+          <div class="grid-2">
+            ${input('prof-first', 'firstName', 'First name', { max: 60, required: true })}
+            ${input('prof-last', 'lastName', 'Last name', { max: 60, required: true })}
+            ${input('prof-username', 'username', 'Username', { max: 40, required: true, hint: USERNAME_HINT })}
+            ${input('prof-birth', 'birthDate', 'Date of birth', { type: 'date', required: true })}
+            ${select('prof-gender', 'gender', 'Gender', Catalog.GENDERS, p.gender)}
+            <div class="field-block">
+              <label class="field-label" for="prof-nationality">Nationality</label>
+              <select id="prof-nationality" name="nationality" class="field">
+                <option value="">Not specified</option>
+                ${nationalityList.map(n => `<option value="${esc(n)}" ${n === currentNationality ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+                <option value="__other__" ${nationalityIsCustom ? 'selected' : ''}>Other (specify)</option>
+              </select>
+              <div id="prof-nationality-other-wrap" style="margin-top:8px;${nationalityIsCustom ? '' : 'display:none'}">
+                <input id="prof-nationality-other" name="nationalityOther" class="field" maxlength="80" placeholder="Enter your nationality" value="${esc(nationalityIsCustom ? currentNationality : '')}" aria-label="Specify nationality">
+              </div>
+            </div>
+            ${input('prof-city', 'city', 'City of residence', { max: 80 })}
           </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-username">Username</label>
-            <input id="prof-username" name="username" class="field" minlength="2" maxlength="60" value="${esc(p.username || '')}">
-          </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-birth">Date of birth</label>
-            <input id="prof-birth" name="birthDate" type="date" class="field" value="${esc(p.birthDate || '')}">
-          </div>
-          <div class="field-block">
-            <label class="field-label required" for="prof-gender">Gender</label>
-            <select id="prof-gender" name="gender" class="field" aria-required="true">
-              ${['', ...Catalog.GENDERS].map(g => `<option value="${esc(g)}" ${g === (p.gender || '') ? 'selected' : ''}>${g ? esc(g) : 'Not specified'}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field-block">
-            <label class="field-label required" for="prof-nationality">Nationality</label>
-            <select id="prof-nationality" name="nationality" class="field" aria-required="true">
-              <option value="" ${currentNationality ? '' : 'selected'}>Select nationality...</option>
-              ${nationalityList.map(n => `<option value="${esc(n)}" ${n === currentNationality ? 'selected' : ''}>${esc(n)}</option>`).join('')}
-              <option value="__other__" ${nationalityIsCustom ? 'selected' : ''}>Other (specify)</option>
-            </select>
-            <div id="prof-nationality-other-wrap" style="margin-top:8px;${nationalityIsCustom ? '' : 'display:none'}">
-              <input id="prof-nationality-other" name="nationalityOther" class="field" maxlength="80" placeholder="Enter your nationality" value="${esc(nationalityIsCustom ? currentNationality : '')}" aria-label="Specify nationality">
+        `)}
+
+        ${section('professional', 'Professional information', 'What you do', `
+          <div class="grid-2">
+            ${input('prof-title', 'professionalTitle', 'Professional title', { max: 100, placeholder: 'e.g. Marketing Specialist' })}
+            ${input('prof-field', 'professionalField', 'Professional field', { max: 100, placeholder: 'e.g. Finance' })}
+            ${select('prof-industry', 'field', 'Industry', industryOptions, currentIndustry)}
+            <div class="field-block">
+              <label class="field-label" for="prof-department">Department at ${esc(org.name || 'your workspace')}</label>
+              ${isEmployee || !ownEmp
+                ? `<input id="prof-department" class="field" value="${esc(ownDepartment || 'Not assigned')}" disabled>
+                   <div class="form-hint">Assigned by your organization.</div>`
+                : `<select id="prof-department" name="department" class="field">
+                     ${departments.map(d => `<option value="${esc(d)}" ${d === ownDepartment ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+                   </select>
+                   <div class="form-hint">Applies to this workspace only.</div>`}
             </div>
           </div>
-          <div class="field-block">
-            <label class="field-label required" for="prof-city">City of residence</label>
-            <input id="prof-city" name="city" class="field" maxlength="80" value="${esc(p.city || '')}" aria-required="true">
-          </div>
-        </div>
+        `)}
 
-        <h3 style="font-size:14px;margin:18px 0 10px">Professional</h3>
-        <div class="grid-2">
-          <div class="field-block">
-            <label class="field-label required" for="prof-title">Professional title</label>
-            <input id="prof-title" name="professionalTitle" class="field" maxlength="100" placeholder="e.g. Marketing Specialist" value="${esc(p.professionalTitle || '')}" aria-required="true">
+        ${section('skills', 'Skills and certifications', 'Pick from the list or add your own', `
+          ${window.Worksemble.UI.skillPills(Catalog.SKILLS, skillEntries.map(s => s.name))}
+          <div class="field-block" style="margin-top:16px">
+            <label class="field-label" for="prof-certs">Certifications (one per line)</label>
+            <textarea id="prof-certs" name="certifications" class="field" style="min-height:72px">${esc(certificationLines.join('\n'))}</textarea>
           </div>
-          <div class="field-block">
-            <label class="field-label required" for="prof-field">Professional field</label>
-            <input id="prof-field" name="professionalField" class="field" maxlength="100" placeholder="e.g. Finance" value="${esc(p.professionalField || '')}" aria-required="true">
-          </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-industry">Industry</label>
-            <select id="prof-industry" name="field" class="field">
-              ${industryOptions.map(ind => `<option value="${esc(ind)}" ${ind === currentIndustry ? 'selected' : ''}>${esc(ind)}</option>`).join('')}
-            </select>
-          </div>
-        </div>
+        `)}
 
-        <h3 style="font-size:14px;margin:18px 0 10px">Skills <span class="req" aria-hidden="true">*</span></h3>
-        ${window.Worksemble.UI.skillPills(Catalog.SKILLS, skillEntries.map(s => s.name))}
+        ${section('education', 'Education', 'Your studies', `
+          <div class="grid-2">
+            ${select('prof-edu', 'educationLevel', 'Highest education level', Catalog.EDUCATION_LEVELS, p.educationLevel)}
+            ${input('prof-degree', 'degree', 'Degree')}
+            ${input('prof-study', 'fieldOfStudy', 'Field of study')}
+            ${input('prof-spec', 'specialization', 'Specialization')}
+          </div>
+        `)}
 
-        <h3 style="font-size:14px;margin:18px 0 10px">Education</h3>
-        <div class="grid-2">
+        ${section('interests', 'Personal interests', 'What you enjoy outside work', `
           <div class="field-block">
-            <label class="field-label required" for="prof-edu">Highest education level</label>
-            <select id="prof-edu" name="educationLevel" class="field" aria-required="true">
-              ${['', ...Catalog.EDUCATION_LEVELS].map(lv => `<option value="${esc(lv)}" ${lv === (p.educationLevel || '') ? 'selected' : ''}>${lv ? esc(lv) : 'Not specified'}</option>`).join('')}
-            </select>
+            <label class="field-label" for="prof-interests">Interests (comma separated)</label>
+            <input id="prof-interests" name="interests" class="field" placeholder="e.g. Hiking, Photography" value="${esc(interestText)}">
           </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-degree">Degree</label>
-            <input id="prof-degree" name="degree" class="field" maxlength="120" value="${esc(p.degree || '')}">
-          </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-study">Field of study</label>
-            <input id="prof-study" name="fieldOfStudy" class="field" maxlength="120" value="${esc(p.fieldOfStudy || '')}">
-          </div>
-          <div class="field-block">
-            <label class="field-label" for="prof-spec">Specialization</label>
-            <input id="prof-spec" name="specialization" class="field" maxlength="120" value="${esc(p.specialization || '')}">
-          </div>
-        </div>
+        `)}
 
-        <h3 style="font-size:14px;margin:18px 0 10px">Certifications &amp; interests</h3>
-        <div class="field-block">
-          <label class="field-label" for="prof-certs">Certifications (one per line)</label>
-          <textarea id="prof-certs" name="certifications" class="field" style="min-height:72px">${esc(certificationLines.join('\n'))}</textarea>
-        </div>
-        <div class="field-block">
-          <label class="field-label" for="prof-interests">Interests (comma separated)</label>
-          <input id="prof-interests" name="interests" class="field" value="${esc(interestText)}">
-        </div>
-
-        <div class="row" style="margin-top:14px">
-          <button type="submit" class="btn">${icon('check', 14)} Save profile</button>
+        <div class="profile-save-bar">
+          <button type="submit" class="btn">${icon('check', 14)} Save changes</button>
+          <span class="form-hint">You can leave optional fields blank and finish later.</span>
         </div>
       </form>
     `;
@@ -738,6 +793,7 @@ window.Worksemble.CloudPages = (() => {
         ${detailsForm}
         </div>
         <div class="stack">
+          ${renderWorkRecords(state)}
           ${summaryCard}
           ${sessionCard}
         </div>
@@ -961,6 +1017,12 @@ window.Worksemble.CloudPages = (() => {
               </button>
             </div>
           </section>
+          <section class="card">
+            <div class="card-head">
+              <div><h3>Install the app</h3><p>Open Worksemble in its own window, like any other app</p></div>
+            </div>
+            ${window.Worksemble.PWA.slot('settings')}
+          </section>
           ${preferencesCard}
           <section class="card">
             <div class="card-head">
@@ -1027,7 +1089,7 @@ window.Worksemble.CloudPages = (() => {
     renderAdminHome,
     verificationBanner,
     profileCompletionBanner,
-    profileMissingFields,
+    dismissProfileBanner,
     renderProfile,
     renderSettings,
     renderUnavailable,

@@ -319,27 +319,45 @@ await test('organization profile fields (accountType, teamSize) are validated on
   await assertFails(setDoc(doc(d, 'organizations/org_bad7'), newOrg('newbie_uid', { teamSize: 12 })));
   await assertSucceeds(setDoc(doc(d, 'organizations/org_profile_ok'), newOrg('newbie_uid', { accountType: 'organization', teamSize: '11-50 people' })));
 });
-await test('signup onboarding: org + owner batch, owner employee record, self profile', async () => {
-  const d = db('signup_uid', { email: 'founder@signup.test' });
+const newProfile = (uid, username, overrides = {}) => ({
+  email: `${uid}@test.local`, username, usernameLower: username.toLowerCase(),
+  firstName: 'New', lastName: 'User', displayName: 'New User', birthDate: '1990-05-20',
+  accountType: 'individual', createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...overrides
+});
+const claim = (d, uid, username, overrides = {}) => {
   const batch = writeBatch(d);
-  batch.set(doc(d, 'organizations/org_signup'), newOrg('signup_uid', {
-    name: 'Signup Studio', accountType: 'organization', teamSize: '2-10 people'
+  batch.set(doc(d, `users/${uid}`), newProfile(uid, username, overrides));
+  batch.set(doc(d, `usernames/${username.toLowerCase()}`), { createdAt: serverTimestamp() });
+  return batch.commit();
+};
+const signupBatch = (d, uid, orgId, { employeeId = `emp_${uid}`, username = uid } = {}) => {
+  const email = `${uid}@test.local`;
+  const batch = writeBatch(d);
+  batch.set(doc(d, `users/${uid}`), newProfile(uid, username, {
+    accountType: 'organization', field: '', teamSize: '', roleTitle: 'Owner', organizationName: 'Signup Studio',
+    memberships: [{ orgId, orgName: 'Signup Studio', role: 'owner', employeeId: `emp_${uid}`, status: 'active' }]
   }));
-  batch.set(doc(d, 'organizations/org_signup/members/signup_uid'), newMember('signup_uid', 'founder@signup.test', 'owner', 'emp_signup_uid'));
-  await assertSucceeds(batch.commit());
-  await assertSucceeds(setDoc(
-    doc(d, 'organizations/org_signup/employees/emp_signup_uid'),
-    newEmployee('emp_signup_uid', { name: 'Signup Founder', email: 'founder@signup.test', roleLevel: 'Owner' })
-  ));
-  await assertSucceeds(setDoc(doc(d, 'users/signup_uid'), {
-    email: 'founder@signup.test', username: 'signup_founder', displayName: 'Signup Founder',
-    accountType: 'organization', field: 'Technology & Software', teamSize: '2-10 people',
-    roleTitle: 'Founder', organizationName: 'Signup Studio',
-    memberships: [{ orgId: 'org_signup', orgName: 'Signup Studio', role: 'owner', employeeId: 'emp_signup_uid', status: 'active' }],
-    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
-  }));
+  batch.set(doc(d, `usernames/${username.toLowerCase()}`), { createdAt: serverTimestamp() });
+  batch.set(doc(d, `organizations/${orgId}`), newOrg(uid, { name: 'Signup Studio', accountType: 'organization', teamSize: '' }));
+  batch.set(doc(d, `organizations/${orgId}/members/${uid}`), newMember(uid, email, 'owner', `emp_${uid}`));
+  batch.set(doc(d, `organizations/${orgId}/employees/${employeeId}`), newEmployee(employeeId, { email, roleLevel: 'Owner' }));
+  return batch.commit();
+};
+await test('signup writes profile, username, org, membership and directory record atomically', async () => {
+  const d = db('signup_uid');
+  await assertSucceeds(signupBatch(d, 'signup_uid', 'org_signup'));
   await assertSucceeds(getDoc(doc(d, 'organizations/org_signup')));
   await assertSucceeds(getDoc(doc(d, 'organizations/org_signup/employees/emp_signup_uid')));
+});
+await test('a signup with a taken username writes nothing at all', async () => {
+  const d = db('late_uid');
+  await assertFails(signupBatch(d, 'late_uid', 'org_late', { username: 'Signup_UID' }));
+  const profile = await getDoc(doc(d, 'users/late_uid'));
+  if (profile.exists()) throw new Error('A rejected signup left a profile behind');
+});
+await test('the founding directory record is limited to new organizations and the owner', async () => {
+  await assertFails(signupBatch(db('mallory_uid'), 'mallory_uid', 'org_mallory', { employeeId: 'emp_someone_else' }));
+  await assertFails(setDoc(doc(db('mallory_uid'), orgA('employees/emp_mallory')), newEmployee('emp_mallory')));
 });
 
 console.log('\nOrganization updates');
@@ -756,23 +774,69 @@ await test('user profiles are self-only and cannot be listed', async () => {
 await test('users update profile fields and cannot change email, accountType or add roles', async () => {
   const d = db('emp_uid');
   await assertSucceeds(updateDoc(doc(d, 'users/emp_uid'), {
-    displayName: 'Employee One', username: 'emp_one', field: 'Operations', teamSize: '11-50 people',
+    displayName: 'Employee One', field: 'Operations', teamSize: '11-50 people',
     roleTitle: 'Coordinator', updatedAt: serverTimestamp()
   }));
+  await assertSucceeds(updateDoc(doc(d, 'users/emp_uid'), { gender: '', city: 'Athens', interests: ['Hiking'], updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { birthDate: '', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { skills: 'not a list', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(d, 'users/emp_uid'), { email: 'new@a.test', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(d, 'users/emp_uid'), { accountType: 'individual', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(d, 'users/emp_uid'), { role: 'admin', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(d, 'users/emp_uid'), { memberships: Array.from({ length: 11 }, (_, i) => ({ orgId: `o${i}` })), updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(d, 'users/other_uid'), { displayName: 'Hijack', updatedAt: serverTimestamp() }));
 });
-await test('users create their own profile with a bounded shape', async () => {
-  const d = db('new_user_uid');
-  await assertSucceeds(setDoc(doc(d, 'users/new_user_uid'), {
-    email: 'new@a.test', displayName: 'New', username: 'new_user', accountType: 'individual',
-    field: 'Creative & Media', teamSize: 'Just me (1)', createdAt: serverTimestamp()
-  }));
-  await assertFails(setDoc(doc(db('new_user2_uid'), 'users/new_user2_uid'), { email: 'new2@a.test', role: 'admin', createdAt: serverTimestamp() }));
-  await assertFails(setDoc(doc(db('new_user3_uid'), 'users/new_user3_uid'), { email: 'new3@a.test', accountType: 'alien', createdAt: serverTimestamp() }));
+await test('users create their own profile with every registration field', async () => {
+  await assertSucceeds(claim(db('new_user_uid'), 'new_user_uid', 'New_User'));
+  const d = db('new_user2_uid');
+  const rejected = (overrides) => assertFails(claim(d, 'new_user2_uid', 'new_user2', overrides));
+  await rejected({ role: 'admin' });
+  await rejected({ password: 'secret' });
+  await rejected({ accountType: 'alien' });
+  await rejected({ birthDate: '' });
+  await rejected({ firstName: '' });
+  await rejected({ email: 'someone.else@test.local' });
+  await assertFails(claim(d, 'new_user_uid', 'new_user2'));
+});
+await test('usernames are unique, ignore case and cannot be hoarded', async () => {
+  const d = db('rival_uid');
+  await assertFails(claim(d, 'rival_uid', 'new_user'));
+  await assertFails(claim(d, 'rival_uid', 'NEW_USER'));
+  await assertFails(claim(d, 'rival_uid', '-bad'));
+  await assertFails(setDoc(doc(d, 'users/rival_uid'), newProfile('rival_uid', 'rival')));          // no reservation
+  await assertFails(setDoc(doc(d, 'usernames/hoarded'), { createdAt: serverTimestamp() }));         // no profile
+  await assertSucceeds(claim(d, 'rival_uid', 'rival'));
+  await assertFails(setDoc(doc(d, 'usernames/second'), { createdAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(d, 'usernames/new_user')));
+  await assertFails(deleteDoc(doc(d, 'usernames/rival')));                                          // still in use
+  await assertFails(updateDoc(doc(d, 'users/rival_uid'), { username: 'new_user', usernameLower: 'new_user' }));
+  await assertFails(updateDoc(doc(d, 'users/rival_uid'), { username: 'other_name' }));
+});
+await test('renaming releases the old username; changing only its case needs no new claim', async () => {
+  const d = db('rival_uid');
+  await assertSucceeds(updateDoc(doc(d, 'users/rival_uid'), { username: 'Rival', updatedAt: serverTimestamp() }));
+  const batch = writeBatch(d);
+  batch.update(doc(d, 'users/rival_uid'), { username: 'Champion', usernameLower: 'champion', updatedAt: serverTimestamp() });
+  batch.set(doc(d, 'usernames/champion'), { createdAt: serverTimestamp() });
+  batch.delete(doc(d, 'usernames/rival'));
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(claim(db('heir_uid'), 'heir_uid', 'rival'));
+});
+await test('username availability is public one name at a time, never as a list', async () => {
+  await assertSucceeds(getDoc(doc(anon(), 'usernames/champion')));
+  await assertFails(getDocs(collection(anon(), 'usernames')));
+  await assertFails(getDocs(collection(db('emp_uid'), 'usernames')));
+});
+await test('profile pictures must be small images; employees change only their own', async () => {
+  const d = db('emp_uid');
+  const photo = 'data:image/jpeg;base64,/9j/4AAQ';
+  await assertSucceeds(updateDoc(doc(d, 'users/emp_uid'), { photoURL: photo }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { photoURL: 'data:image/svg+xml;base64,AAAA' }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { photoURL: 'javascript:alert(1)' }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { photoURL: `data:image/jpeg;base64,${'A'.repeat(60001)}` }));
+  await assertSucceeds(updateDoc(doc(d, orgA('employees/emp_1')), { photoURL: photo }));
+  await assertFails(updateDoc(doc(d, orgA('employees/emp_2')), { photoURL: photo }));
+  await assertFails(updateDoc(doc(d, orgA('employees/emp_1')), { department: 'Retail' }));
 });
 
 console.log('\nCollection-group discovery');

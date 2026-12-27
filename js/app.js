@@ -51,6 +51,8 @@ import {
   advanceTask
 } from './cloud/data.js';
 import { AuthUI } from './cloud/auth-ui.js';
+import { buildProfilePatch } from './cloud/profile-model.ts';
+import { photoToDataUrl } from './cloud/photo.ts';
 
 (() => {
   'use strict';
@@ -59,11 +61,12 @@ import { AuthUI } from './cloud/auth-ui.js';
   const appEl = document.getElementById('app');
   let toastTimer = null;
 
-  // Boot / session state. Demo mode (Firebase env missing) always uses appMode 'app'.
+  // Boot / session state. Without Firebase env vars, boot() shows a setup notice that can open the demo.
   const cloudEnabled = isFirebaseConfigured;
-  let appMode = cloudEnabled ? 'booting' : 'app'; // 'app' | 'auth' | 'resolving' | 'onboarding' | 'disabled' | 'error'
+  let appMode = 'booting'; // 'app' | 'auth' | 'resolving' | 'onboarding' | 'disabled' | 'error'
   let authFlowBusy = false;   // true while the sign-up wizard is creating Auth + Firestore docs
   let resolvingUid = null;
+  let sessionSeq = 0;         // invalidates a workspace load that finishes after sign-out or an account switch
   let hadCloudSession = false;
   let refreshing = false;
 
@@ -370,6 +373,7 @@ import { AuthUI } from './cloud/auth-ui.js';
 
   function handleSignedOut() {
     const wasActive = hadCloudSession;
+    sessionSeq += 1;
     hadCloudSession = false;
     resolvingUid = null;
     appMode = 'auth';
@@ -381,11 +385,13 @@ import { AuthUI } from './cloud/auth-ui.js';
     if (!user) return;
     if (!opts.force && resolvingUid === user.uid) return;
     resolvingUid = user.uid;
+    const seq = ++sessionSeq;
     hadCloudSession = true;
     appMode = 'resolving';
     AuthUI.showLoading('Loading your workspace...');
     try {
       const result = await loadWorkspace(user);
+      if (seq !== sessionSeq) return;
       const previousTheme = Store.getState().theme || 'light';
       if (result.status === 'workspace') {
         result.appState.theme = previousTheme;
@@ -401,7 +407,7 @@ import { AuthUI } from './cloud/auth-ui.js';
       clearUrlHash();
       if (result.status === 'onboarding') {
         appMode = 'onboarding';
-        AuthUI.showOnboarding(user);
+        AuthUI.showOnboarding(user, result.userProfile, { profileOnly: Boolean(result.profileOnly) });
         return;
       }
       if (result.status === 'disabled') {
@@ -412,6 +418,7 @@ import { AuthUI } from './cloud/auth-ui.js';
       appMode = 'error';
       AuthUI.showError('We couldn\'t open your workspace', 'Your account is signed in, but no workspace could be resolved.');
     } catch (err) {
+      if (seq !== sessionSeq) return;
       console.error('[Worksemble] Workspace load failed:', err);
       resolvingUid = null;
       hadCloudSession = true;
@@ -436,7 +443,7 @@ import { AuthUI } from './cloud/auth-ui.js';
       } else if (result.status === 'onboarding') {
         clearUrlHash();
         appMode = 'onboarding';
-        AuthUI.showOnboarding(user);
+        AuthUI.showOnboarding(user, result.userProfile, { profileOnly: Boolean(result.profileOnly) });
       } else if (result.status === 'disabled') {
         clearUrlHash();
         appMode = 'disabled';
@@ -710,6 +717,10 @@ import { AuthUI } from './cloud/auth-ui.js';
       && !state.cloud.profile.emailVerified
       && !state.ui.verificationBannerDismissed;
 
+    const profileBanner = CloudPages.profileCompletionBanner(state);
+    // One suggestion at a time: installing is offered once the profile reminder is out of the way.
+    const showInstallBanner = !profileBanner && ['admin_home', 'employee_hub'].includes(state.route);
+
     const sidebarPrefs = UI.sidebarPrefsState();
     appEl.innerHTML = `
       <div class="app-shell ${sidebarPrefs.collapsed ? 'sidebar-is-collapsed' : ''}" style="--sidebar-width:${sidebarPrefs.width}px">
@@ -718,7 +729,8 @@ import { AuthUI } from './cloud/auth-ui.js';
           ${UI.renderTopbar(state)}
           <main class="content-wrap">
             ${showVerifyBanner ? CloudPages.verificationBanner(state) : ''}
-            ${CloudPages.profileCompletionBanner ? CloudPages.profileCompletionBanner(state) : ''}
+            ${profileBanner}
+            ${showInstallBanner ? window.Worksemble.PWA.slot('banner') : ''}
             ${renderMainContent(state)}
           </main>
         </div>
@@ -952,6 +964,113 @@ import { AuthUI } from './cloud/auth-ui.js';
     a.remove();
     URL.revokeObjectURL(url);
     showToast('CSV report exported.');
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Profile editor                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function setProfilePhoto(photoURL) {
+    const input = document.getElementById('prof-photo');
+    const preview = document.getElementById('prof-photo-preview');
+    if (!input || !preview) return;
+    input.value = photoURL;
+    preview.innerHTML = UI.avatar({ ...Store.getState().adminProfile, photoURL }, 72);
+    document.querySelector('[data-action="profile-photo-remove"]').hidden = !photoURL;
+  }
+
+  async function chooseProfilePhoto(fileInput) {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (!file) return;
+    const form = fileInput.closest('form');
+    try {
+      const photoURL = await photoToDataUrl(file);
+      showProfileErrors(form, {});
+      setProfilePhoto(photoURL);
+    } catch (err) {
+      showProfileErrors(form, { photoURL: err.message });
+    }
+  }
+
+  // Errors are drawn in place: a full re-render would discard everything typed so far.
+  function showProfileErrors(form, errors, message = '') {
+    form.querySelectorAll('.form-error').forEach(el => el.remove());
+    form.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+    const add = (parent, text) => {
+      const el = document.createElement('div');
+      el.className = 'form-error';
+      el.setAttribute('role', 'alert');
+      el.textContent = text;
+      parent.append(el);
+    };
+    let first = null;
+    Object.entries(errors).forEach(([name, text]) => {
+      const control = form.elements.namedItem(name);
+      if (!control || !control.closest) return;
+      control.setAttribute('aria-invalid', 'true');
+      add(control.closest('.field-block') || form, text);
+      first = first || control.closest('.field-block');
+    });
+    const summary = message || (first ? 'Check the highlighted fields. Nothing has been saved yet.' : '');
+    if (summary) add(form.querySelector('.profile-save-bar'), summary);
+    if (first) first.scrollIntoView({ block: 'center' });
+  }
+
+  async function submitProfile(state, form, fd) {
+    if (form.dataset.busy) return;
+    const profile = state.cloud.profile;
+    const empId = state.cloud.membership && state.cloud.membership.employeeId;
+    const value = name => String(fd.get(name) || '').trim();
+
+    const knownSkills = [...(empId ? Store.getMemberSkills(empId) : []), ...(profile.skills || [])];
+    const levelOf = name => {
+      const hit = knownSkills.find(s => s && s.name && s.name.toLowerCase() === name.toLowerCase());
+      return (hit && Number(hit.level)) || 50;
+    };
+    const customNationality = value('nationality') === '__other__';
+    const { patch, errors } = buildProfilePatch({
+      ...Object.fromEntries([
+        'firstName', 'lastName', 'username', 'birthDate', 'photoURL', 'gender', 'city', 'professionalTitle',
+        'professionalField', 'field', 'educationLevel', 'degree', 'fieldOfStudy', 'specialization'
+      ].map(name => [name, value(name)])),
+      nationality: customNationality ? value('nationalityOther') : value('nationality'),
+      skills: fd.getAll('skills').map(name => ({ name: String(name), level: levelOf(String(name)) })),
+      certifications: value('certifications').split('\n'),
+      interests: value('interests').split(',')
+    });
+    if (customNationality && !patch.nationality) errors.nationalityOther = 'Enter your nationality or choose one from the list.';
+    showProfileErrors(form, errors);
+    if (Object.keys(errors).length) return;
+
+    const button = form.querySelector('.profile-save-bar button[type="submit"]');
+    form.dataset.busy = '1';
+    button.disabled = true;
+    try {
+      const department = value('department');
+      const { directorySynced } = await saveUserProfile(state, patch, { department });
+      Object.assign(profile, patch);
+      const ownEmp = (state.employees || []).find(e => e.id === empId);
+      if (ownEmp) Object.assign(ownEmp, { skills: patch.skills, certifications: patch.certifications, photoURL: patch.photoURL });
+      state.adminProfile.photoURL = patch.photoURL;
+      if (state.cloud.membership.role !== 'employee' && directorySynced) {
+        const name = patch.displayName;
+        const initials = name.split(/\s+/).slice(0, 2).map(part => part[0].toUpperCase()).join('');
+        [ownEmp, state.adminProfile].filter(Boolean).forEach(person => {
+          Object.assign(person, { name, initials }, department ? { department } : {});
+        });
+      }
+      showToast(directorySynced ? 'Profile saved.' : 'Profile saved, but your team directory entry could not be updated.');
+      if (Store.getState().route !== 'profile') return;
+      document.getElementById('profile-details-form')?.scrollIntoView({ block: 'start' });
+    } catch (err) {
+      console.error('[Worksemble] Profile save failed:', err);
+      if (err.code === 'username-taken') showProfileErrors(form, { username: err.message });
+      else showProfileErrors(form, {}, `Your changes were not saved. ${describeCloudError(err)}`);
+    } finally {
+      delete form.dataset.busy;
+      button.disabled = false;
+    }
   }
 
   function openSkillEditor(picker) {
@@ -1188,6 +1307,14 @@ import { AuthUI } from './cloud/auth-ui.js';
         break;
       case 'complete-profile':
         navigate('profile');
+        requestAnimationFrame(() => document.getElementById('profile-details-form')?.scrollIntoView({ block: 'start' }));
+        break;
+      case 'dismiss-profile-banner':
+        CloudPages.dismissProfileBanner(state);
+        render();
+        break;
+      case 'profile-photo-remove':
+        setProfilePhoto('');
         break;
 
       // Development: Training Builder & Player
@@ -2185,6 +2312,10 @@ import { AuthUI } from './cloud/auth-ui.js';
       return;
     }
 
+    if (el.id === 'prof-photo-file') {
+      chooseProfilePhoto(el);
+      return;
+    }
     if (el.id === 'prof-nationality') {
       const wrap = document.getElementById('prof-nationality-other-wrap');
       if (wrap) wrap.style.display = el.value === '__other__' ? '' : 'none';
@@ -2980,65 +3111,7 @@ import { AuthUI } from './cloud/auth-ui.js';
     }
 
     if (f.id === 'profile-details-form') {
-      const profile = state.cloud && state.cloud.profile;
-      if (!state.cloudMode || !profile) return;
-      const firstName = val('firstName');
-      const lastName = val('lastName');
-      const username = val('username');
-      if (username.length < 2) {
-        showToast('Username must be at least 2 characters.');
-        return;
-      }
-      const existingSkills = Array.isArray(profile.skills) ? profile.skills : [];
-      const ownEmpId = state.cloud.membership && state.cloud.membership.employeeId;
-      const mergedSkills = ownEmpId ? Store.getMemberSkills(ownEmpId) : [];
-      const levelOf = name => {
-        const hit = mergedSkills.find(s => s.name.toLowerCase() === String(name).toLowerCase())
-          || existingSkills.find(s => (typeof s === 'string' ? s : (s && s.name)) === name);
-        return hit && typeof hit === 'object' && Number(hit.level) ? Number(hit.level) : 50;
-      };
-      const selectedSkills = fd.getAll('skills').map(String);
-      const nationalityRaw = val('nationality');
-      const nationality = nationalityRaw === '__other__' ? val('nationalityOther').trim() : nationalityRaw;
-      if (nationalityRaw === '__other__' && !nationality) {
-        showToast('Enter your nationality or choose one from the list.');
-        return;
-      }
-      const patch = {
-        firstName,
-        lastName,
-        displayName: [firstName, lastName].filter(Boolean).join(' ') || profile.displayName || '',
-        username,
-        birthDate: val('birthDate'),
-        gender: val('gender'),
-        nationality,
-        city: val('city'),
-        professionalTitle: val('professionalTitle'),
-        professionalField: val('professionalField'),
-        field: val('field'),
-        skills: selectedSkills.map(name => ({ name, level: levelOf(name) })),
-        certifications: val('certifications').split('\n').map(s => s.trim()).filter(Boolean).map(name => ({ name })),
-        educationLevel: val('educationLevel'),
-        degree: val('degree'),
-        fieldOfStudy: val('fieldOfStudy'),
-        specialization: val('specialization'),
-        interests: val('interests').split(',').map(s => s.trim()).filter(Boolean)
-      };
-      runCloudAction(async () => {
-        await saveUserProfile(state, patch);
-        Object.assign(state.cloud.profile, patch);
-        const empId = state.cloud.membership && state.cloud.membership.employeeId;
-        const ownEmp = empId ? (state.employees || []).find(e => e.id === empId) : null;
-        if (ownEmp) {
-          ownEmp.skills = patch.skills;
-          ownEmp.certifications = patch.certifications;
-        }
-        if (state.adminProfile) {
-          if (patch.displayName) state.adminProfile.name = patch.displayName;
-          if (patch.professionalTitle) state.adminProfile.title = patch.professionalTitle;
-        }
-        return 'Profile saved.';
-      });
+      if (state.cloudMode && state.cloud.profile) submitProfile(state, f, fd);
       return;
     }
 
@@ -3179,12 +3252,28 @@ import { AuthUI } from './cloud/auth-ui.js';
   /* Boot                                                                */
   /* ------------------------------------------------------------------ */
 
+  const DEMO_CHOICE_KEY = 'worksemble-demo-chosen';
+
   function boot() {
     if (!cloudEnabled) {
-      // No Firebase env vars: keep the original local demo workspace.
-      appMode = 'app';
-      applyInitialHash(Store.getState());
-      render();
+      // No Firebase env vars: say so instead of silently opening sample data without a login.
+      // The local demo workspace stays available as an explicit choice.
+      const openDemo = () => {
+        try { sessionStorage.setItem(DEMO_CHOICE_KEY, '1'); } catch (e) { /* ignore */ }
+        AuthUI.clear();
+        appMode = 'app';
+        applyInitialHash(Store.getState());
+        render();
+      };
+      let demoChosen = false;
+      try { demoChosen = sessionStorage.getItem(DEMO_CHOICE_KEY) === '1'; } catch (e) { /* ignore */ }
+      if (demoChosen) {
+        openDemo();
+        return;
+      }
+      appMode = 'auth';
+      AuthUI.init(appEl, { onOpenDemo: openDemo });
+      AuthUI.showUnconfigured();
       return;
     }
 

@@ -85,9 +85,11 @@ export function friendlyAuthError(err) {
       return 'Email/password sign-in is not enabled for this Firebase project.';
     case 'auth/user-disabled':
       return 'This account has been disabled.';
+    case 'unavailable':
+      return 'Cannot reach the server right now. Check your connection and try again.';
     default:
       if (code === 'permission-denied' || code === 'firestore/permission-denied') {
-        return 'Your account was created, but Firestore denied saving the workspace data (permission-denied).';
+        return 'The database refused this request. The latest Firestore security rules may not be deployed yet.';
       }
       return (err && err.message) ? String(err.message) : 'Something went wrong. Please try again.';
   }

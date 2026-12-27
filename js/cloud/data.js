@@ -25,6 +25,7 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { requireFirebase } from './firebase.js';
+import { reserveUsername, commitWithUsername } from './usernames.js';
 
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
@@ -154,6 +155,7 @@ export function mapEmployee(emp) {
     name,
     initials: emp.initials || initialsOf(name),
     avatarTone: emp.avatarTone || 'blue',
+    photoURL: emp.photoURL || '',
     title: emp.title || '',
     department: emp.department || '',
     team: emp.team || '',
@@ -1112,29 +1114,46 @@ const USER_PROFILE_KEYS = [
   'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
 ];
 
-/** Updates the signed-in user's own users/{uid} profile (rules: self only, whitelisted fields). */
-export async function saveUserProfile(state, patch) {
-  const { orgId, uid, employeeId } = ctx(state);
+/**
+ * Saves the signed-in user's private profile, then shares only what colleagues need
+ * (picture, skills, certifications) with the directory record of the current organization.
+ * Employers also keep their own directory name in sync and may set their own department.
+ */
+export async function saveUserProfile(state, patch, { department } = {}) {
+  const { orgId, uid, role, employeeId } = ctx(state);
   if (!uid) throw new Error('You need to be signed in to update your profile.');
+  const profile = state.cloud.profile;
   const data = {};
   USER_PROFILE_KEYS.forEach(key => {
     if (patch[key] !== undefined) data[key] = plain(patch[key]);
   });
   if (!Object.keys(data).length) throw new Error('There is nothing to update.');
+
+  const batch = writeBatch(db());
+  const currentKey = profile.usernameLower || '';
+  if (data.username !== undefined) Object.assign(data, reserveUsername(batch, data.username, currentKey));
   data.updatedAt = serverTimestamp();
-  await updateDoc(doc(db(), 'users', uid), data);
-  // Mirror skills/certifications into the member directory record so the rest of the
-  // workspace (Growth, Members, Goals, Training) can read them without users/{uid} access.
-  if (employeeId && (data.skills !== undefined || data.certifications !== undefined)) {
-    const patchEmp = { updatedAt: serverTimestamp() };
-    if (data.skills !== undefined) patchEmp.skills = data.skills;
-    if (data.certifications !== undefined) patchEmp.certifications = data.certifications;
-    try {
-      await updateDoc(doc(db(), 'organizations', orgId, 'employees', employeeId), patchEmp);
-    } catch (err) {
-      console.warn('[Worksemble] Profile saved, but the directory skill mirror failed:', err);
-    }
+  batch.update(doc(db(), 'users', uid), data);
+  if (data.username !== undefined) await commitWithUsername(batch, data.username, currentKey);
+  else await batch.commit();
+  if (data.usernameLower) profile.usernameLower = data.usernameLower;
+
+  if (!employeeId) return { directorySynced: true };
+  const shared = { updatedAt: serverTimestamp() };
+  ['photoURL', 'skills', 'certifications'].forEach(key => {
+    if (data[key] !== undefined) shared[key] = data[key];
+  });
+  const writes = [updateDoc(ref(orgId, 'employees', employeeId), shared)];
+  if (isEmployerRole(role)) {
+    const own = { updatedAt: serverTimestamp() };
+    if (data.displayName) Object.assign(own, { name: data.displayName, initials: initialsOf(data.displayName) });
+    if (department) own.department = department;
+    writes.push(updateDoc(ref(orgId, 'employees', employeeId), own));
   }
+  const results = await Promise.allSettled(writes);
+  const failed = results.filter(result => result.status === 'rejected');
+  failed.forEach(result => console.warn('[Worksemble] Profile saved, but the team directory was not updated:', result.reason));
+  return { directorySynced: !failed.length };
 }
 
 /* ------------------------------------------------------------------ */

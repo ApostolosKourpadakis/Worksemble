@@ -2,7 +2,7 @@
 
 This document describes the multi-tenant backend that powers Worksemble on the **Firebase Spark (free) plan**: Firebase Authentication, Cloud Firestore (rules + indexes) and Hosting. The backend was originally built with Cloud Functions, Cloud Storage and a scheduler; because those require the Blaze plan, they are **not deployed** and their invariants were moved into Firestore Security Rules + guarded client writes.
 
-> **Frontend status:** the app now runs in **live mode** when `.env.local` has the `VITE_FIREBASE_*` values (the hosted build does). Users sign up or sign in with Firebase Authentication; sign-up chooses **Individual** or **Organization**, creates the tenant workspace, owner membership, directory record and `users/{uid}` profile in Cloud Firestore, and lands on a real **Admin Home** with live metrics. `Profile`, `Settings` and the employee home are also live. Modules that have not been wired to Firestore yet show an honest "not connected to Firebase yet" notice in live mode — no sample data is shown. If the Firebase env vars are missing, the original local demo workspace (`js/store.js`, `localStorage`, Northline sample data) loads instead and is labelled as sample data. Everything below is the backend the app talks to.
+> **Frontend status:** the app now runs in **live mode** when `.env.local` has the `VITE_FIREBASE_*` values (the hosted build does). Users sign up or sign in with Firebase Authentication; sign-up chooses **Individual** or **Organization**, creates the tenant workspace, owner membership, directory record and `users/{uid}` profile in Cloud Firestore, and lands on a real **Admin Home** with live metrics. `Profile`, `Settings` and the employee home are also live. Modules that have not been wired to Firestore yet show an honest "not connected to Firebase yet" notice in live mode — no sample data is shown. If the Firebase env vars are missing, the app says so and offers the original local demo workspace (`js/store.js`, `localStorage`, Northline sample data) as an explicit choice. Everything below is the backend the app talks to.
 
 ---
 
@@ -65,13 +65,9 @@ Consequences are listed in §10 (trade-offs).
 * **Firebase Auth** provides identity: Email/Password and Google are enabled. Authorized domains: `localhost`, `worksemble.firebaseapp.com`, `worksemble.web.app`.
 * **Authorization never uses custom claims.** The source of truth is the membership document `organizations/{orgId}/members/{uid}`. Rules read it on every request, so role changes/removals take effect immediately.
 * Custom claims `{ orgs: { [orgId]: role } }` and `users/{uid}.memberships[]` are **informational mirrors** only. Clients may write their own `users/{uid}` profile (see the sign-up flow below); rules never trust either mirror for authorization.
-* **Sign-up flow (client-side, Spark-safe):** `js/cloud/auth-ui.js` drives a 3-step wizard — (1) Account: full name, username, work email, password; (2) Account type: **Individual** or **Organization** (explicit choice required); (3) Profile: name, organization name (Organization only), field/industry, team size, optional role/title. On submit, `createAuthAccount()` creates the Firebase Auth user and `createWorkspaceForUser()` (in `js/cloud/workspace.js`) writes, in order:
-  1. one batch: `organizations/{orgId}` (`accountType`, `teamSize`, `industry`, `departments`, `teams`, `settings`, `createdBy`) + `organizations/{orgId}/members/{uid}` (bootstrap `owner`);
-  2. `organizations/{orgId}/employees/{employeeId}` (the owner's directory record, `roleLevel: 'Owner'`);
-  3. `users/{uid}` (`email`, `username`, `displayName`, `accountType`, `field`, `teamSize`, `roleTitle`, `organizationName`, `memberships`, timestamps).
-  Individual sign-ups get a personal workspace (`name` = full name, `accountType: 'individual'`, departments/teams `['Personal']`, team size defaults to `Just me (1)`); organization sign-ups get a company workspace (`departments: ['General']`, `teams: ['Core Team']`). The wizard keeps the created Auth user so a failed Firestore write can be retried without creating a second account; a signed-in Auth user with no membership is shown a "finish setting up your workspace" onboarding form.
+* **Sign-up, profiles and usernames** are described in [07-accounts-and-profiles.md](07-accounts-and-profiles.md). In short: Firebase Auth creates the account, then one atomic batch writes the profile, username reservation, organization, owner membership and directory record.
 * **Email verification is non-blocking.** Owner bootstrap and workspace writes do not require `email_verified`; the app shows a resend-verification banner instead. Invitation claiming (below) still requires a verified email.
-* **Session resolution:** `js/cloud/workspace.js` finds the user's memberships with a collection-group query (`members.uid == uid`), prefers an owner/admin membership when there are several, loads `users/{uid}` + the organization, and (for non-employee roles) reads the tenant collections needed for the Admin Home dashboard. Employees do not call the employer dashboard queries (rules forbid them); their home shows a live account card and an honest "employee modules not connected yet" notice. A user with only disabled memberships sees a "no active workspace access" screen; a user with no memberships sees onboarding.
+* **Session resolution:** `js/cloud/workspace.js` finds the user's memberships with a collection-group query (`members.uid == uid`), prefers an owner/admin membership when there are several, loads `users/{uid}` + the organization, and (for non-employee roles) reads the tenant collections needed for the Admin Home dashboard. Employees do not call the employer dashboard queries (rules forbid them); their home shows a live account card and an honest "employee modules not connected yet" notice. A user with only disabled memberships sees a "no active workspace access" screen; a user with no memberships, or with no `users/{uid}` profile, is asked for the missing details first.
 * **Client routing & browser history:** the app shell (`js/app.js`) mirrors the active tab and main sub-view into the URL hash (`#/<route>?params`), e.g. `#/training?view=player&id=trn_1&preview=1`, `#/training?view=builder&id=tpl:tpl_1&template=1`, `#/personnel?tab=departments`, `#/chatroom?channel=ch_2`, `#/space?space=…&folder=…`, `#/growth?emp=emp_2`, `#/calendar?view=week`. Tab and sub-view changes call `history.pushState`, and Back/Forward restore the route and sub-view without a page reload (player starts at slide 1; builder drafts are kept in memory for the live session, or rebuilt from the template/training on reload). A reload re-hydrates the route from the hash after workspace load (demo mode applies it on boot). Filters and search boxes stay in memory and do not add history entries. Entries carry `{ worksemble: true, s }` where `s` is a `sessionStorage` nonce rotated on sign-out; Back/Forward into a previous workspace session's entries is ignored, and sign-out clears the hash. No Firestore rules or schema are involved.
 * A member doc: `uid`, `email`, `displayName`, `role`, `employeeId` (nullable), `status` (`active` | `disabled`), `createdAt`, `updatedAt`, `createdBy`.
 * `employeeId` links the sign-in to an employee record. Accounts without an employee link (for example an owner who only administers) have `employeeId: null` / field absent; rules use `memberData.get('employeeId', null)` and never dereference null.
@@ -105,14 +101,16 @@ Consequences are listed in §10 (trade-offs).
 | Tasks | read/write | read own; update only `status`, `completedAt`, `updatedAt` | delete |
 | Notifications | read all; create targeted/all | read `visibleTo == 'all'` or targeted to their employee id; create denied; own read markers | — |
 | Invites | — | — | read only (reserved); writes denied |
-| `users/{uid}` | — | self get/create/update: create requires `email` + `createdAt` and bounded profile fields (`username` 2–60 chars, `displayName` ≤ 120, `photoURL`, `accountType` ∈ `individual|organization`, `field`, `teamSize`, `roleTitle`, `organizationName`, `memberships` ≤ 10); update whitelist excludes `email` and `accountType` | — |
+| `users/{uid}` | — | self get/create/update. Create requires every registration field, the caller's own email and a username reservation; update excludes `email` and `accountType` | — |
+| `usernames/{name}` | — | get one name (public, holds no personal data); create/delete only together with a matching change to one's own profile; never listed or updated | — |
 
 ---
 
 ## 4. Firestore data model
 
 ```
-users/{uid}                                  profile { email, username, displayName, accountType, field, teamSize, roleTitle, organizationName, memberships[], createdAt, updatedAt }
+users/{uid}                                  private profile (see 07-accounts-and-profiles.md)
+usernames/{lowercase username}               { createdAt } unique username reservation
 organizations/{orgId}                        { name, industry, timezone, language, departments[], teams[], settings, accountType?, teamSize?, createdBy, createdAt, updatedAt }
   members/{uid}                              authorization source of truth
   employees/{employeeId}                     directory profile / pending invitation
@@ -260,9 +258,14 @@ npm run build                     # production bundle into dist/
 
 npm run emulators                 # Auth, Firestore, Functions, Hosting, Storage, UI on :4000
 npm run seed:emulator             # seed demo org + demo accounts into emulators
-npm run test:rules                # 71 Firestore rules tests (one-shot firestore emulator)
+npm run typecheck                 # TypeScript
+npm run lint                      # ESLint
+npm run test:profile              # profile validation and completion unit tests
+npm run test:e2e                  # browser tests for accounts and profiles (emulators + Edge/Chrome)
+npm run test:pwa                  # production build as an installable app: icons, caching, offline start, updates
+npm run test:rules                # 80 Firestore rules tests (one-shot firestore emulator)
 npm run test:functions            # 13 optional function tests (auth + firestore + functions emulators)
-npm run verify:rules              # 70 static guardrail checks
+npm run verify:rules              # 73 static guardrail checks
 npm run smoke:live                # 16 live checks against deployed rules (demo sign-in + Firestore REST)
 node scripts/inspect-project.mjs  # read-only health check of the real project
 ```
@@ -272,12 +275,13 @@ Emulator project ids: `demo-worksemble` (dev) and `demo-worksemble-test` (tests)
 
 Last verified locally (all passing):
 
-* `npm run test:rules` → **74/74**
-* `npm run verify:rules` → **72/72**
+* `npm run test:rules` → **80/80**
+* `npm run verify:rules` → **73/73**
+* `npm run test:e2e` → **6/6** scenarios, `npm run test:profile` → **10/10**
 * `npm run test:functions` → **13/13** (optional functions; not deployed)
-* `npm run smoke:live` → **16/16** (deployed `worksemble` rules, seeded demo accounts)
+* `npm run smoke:live` → **16/16** before the username rules; rerun it after the next deploy
 * `npm run build` → succeeds
-* Browser checks (headless Edge against the live project): organization sign-up, individual sign-up, Auth-only account onboarding, seeded owner login + live Admin Home metrics, seeded employee login, sign-out/sign-in, refresh, verification banner, placeholders, mobile layout, and demo-mode fallback (no Firebase env) all ran without console errors.
+* Earlier browser checks (headless Edge against the live project): organization sign-up, individual sign-up, Auth-only account onboarding, seeded owner login + live Admin Home metrics, seeded employee login, sign-out/sign-in, refresh, verification banner, placeholders, mobile layout, and demo-mode fallback (no Firebase env) all ran without console errors.
 
 `scripts/run-firebase.mjs` automatically uses the portable JDK in `tools/jdk/` (git-ignored).
 
@@ -335,8 +339,8 @@ Demo accounts for `org_northline` (shared password `Worksemble#2026`; override w
 ### Live on Spark
 
 ```powershell
-npm run test:rules            # 74/74
-npm run verify:rules          # 72/72
+npm run test:rules            # 80/80
+npm run verify:rules          # 73/73
 npm run deploy:rules          # firestore.rules + firestore.indexes.json
 npm run deploy:hosting        # build + dist/ to https://worksemble.web.app
 npm run seed:remote           # demo org + 7 demo accounts (optional, demo only)
@@ -346,7 +350,13 @@ node scripts/inspect-project.mjs
 
 Deployed state (Spark): Hosting serves https://worksemble.web.app (live auth/onboarding/Admin Home build); `firestore.rules` released with profile/org sign-up validation; 6 composite indexes + 2 collection-group field overrides READY; `organizations/org_northline` seeded with 126 docs and 7 Auth accounts; no Functions, no Storage bucket, billing disabled (Spark).
 
+> Deploy rules and hosting **together** (`npm run deploy`). Sign-up needs matching versions: the new app writes `usernames/`, which older rules deny, and the new rules require fields that older builds do not send.
+
 `npm run deploy` now deploys only Hosting + Firestore rules/indexes (Spark-safe). `deploy:storage` and `deploy:functions` are for a future Blaze upgrade.
+
+### Installable app (PWA)
+
+`vite-plugin-pwa` (configured in `vite.config.js`) generates the manifest and service worker; `js/pwa.js` handles installing and updating. Only the build's own files are cached, so the app opens offline but workspace data needs a connection. New versions wait until the person chooses "Update now". Icons are drawn from the sidebar logo by `npm run icons`. Never delete `sw.js` from hosting: installed apps would keep the old version.
 
 ### If the project later upgrades to Blaze
 
@@ -361,6 +371,8 @@ Free-tier budget reminders: Firestore 1 GiB storage, 50k reads / 20k writes / 20
 
 ## 12. Troubleshooting
 
+* **No sign-up or sign-in, "Firebase is not connected"** — `.env.local` is missing from the folder you started Vite in. It is git-ignored, so every clone needs its own copy.
+* **"We couldn't check that username"** — the deployed rules predate `usernames/`. Run `npm run deploy:rules`.
 * **`firebase` CLI Java errors** — use `node scripts/run-firebase.mjs …` (or `npm run firebase -- …`); it injects `tools/jdk/jdk-21.0.13.1+2`.
 * **Functions emulator / tests** — `test:functions` starts Auth + Firestore + Functions emulators; triggers do not fire if only Firestore runs. On Spark they are never deployed to the real project.
 * **Permission denied in the browser console** — confirm an `active` membership doc exists. Errors mentioning failed preconditions usually mean a list query is missing a constraint from §5 (rules are not filters).

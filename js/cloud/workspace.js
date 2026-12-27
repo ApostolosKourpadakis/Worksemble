@@ -15,12 +15,13 @@ import {
   getDocs,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
   writeBatch
 } from 'firebase/firestore';
 import { requireFirebase } from './firebase.js';
+import { reserveUsername, commitWithUsername } from './usernames.js';
+import { isValidUsername } from './profile-model.ts';
 import { fetchEmployerData, fetchEmployeeData, saveGrowth } from './data.js';
 
 export { fetchEmployerData, fetchEmployeeData };
@@ -158,141 +159,98 @@ function relativeTimeLabel(date) {
 /* ------------------------------------------------------------------ */
 
 /**
- * Creates the tenant on Spark with client writes only:
- *   1. batch: organizations/{orgId} + organizations/{orgId}/members/{uid} (bootstrap owner)
- *   2. organizations/{orgId}/employees/{employeeId} (owner's directory profile, admin-only create)
- *   3. users/{uid} (global profile with informational memberships[])
+ * Creates everything a new account needs in ONE atomic batch:
+ *   users/{uid}                                  private profile
+ *   usernames/{username}                         unique username reservation
+ *   organizations/{orgId}                        organization or personal workspace
+ *   organizations/{orgId}/members/{uid}          owner membership (authorization source of truth)
+ *   organizations/{orgId}/employees/{employeeId} directory record
+ *
+ * Either all of it exists or none of it does. If the write fails after Firebase Auth created
+ * the account, calling this again (retry button, or the next sign-in) finishes the setup.
+ * An account that already has an active membership only gets its missing profile.
  */
 export async function createWorkspaceForUser(user, input) {
   const db = firestore();
   const uid = user.uid;
   const email = String(user.email || input.email || '').trim().toLowerCase();
-  const accountType = input.accountType === 'individual' ? 'individual' : 'organization';
+  const clean = key => String(input[key] || '').trim();
+  const firstName = clean('firstName');
+  const lastName = clean('lastName');
+  const fullName = `${firstName} ${lastName}`.trim();
+  const username = clean('username');
+  const field = clean('field');
+  const roleTitleInput = clean('roleTitle');
+
+  const profileRef = doc(db, 'users', uid);
+  const [profileSnap, memberships] = await Promise.all([getDoc(profileRef), findMemberships(uid)]);
+  const profile = profileSnap.exists() ? profileSnap.data() : null;
+  const membership = memberships.find(m => m.status === 'active') || null;
+
+  // The account type never changes once the profile exists.
+  const accountType = (profile && profile.accountType) || (input.accountType === 'individual' ? 'individual' : 'organization');
   const isOrg = accountType === 'organization';
-  const fullName = String(input.fullName || '').trim();
-  const username = String(input.username || '').trim();
-  const field = String(input.field || '').trim();
-  const teamSize = String(input.teamSize || '').trim() || (accountType === 'individual' ? 'Just me (1)' : '');
-  const firstName = String(input.firstName || '').trim();
-  const lastName = String(input.lastName || '').trim();
-  const birthDate = String(input.birthDate || '').trim();
-  const nameFields = {
-    ...(firstName ? { firstName } : {}),
-    ...(lastName ? { lastName } : {}),
-    ...(birthDate ? { birthDate } : {})
-  };
-  const orgName = isOrg ? String(input.organizationName || '').trim() : fullName;
-  const roleTitle = String(input.roleTitle || '').trim() || (isOrg ? 'Owner / Administrator' : 'Independent Professional');
+  const teamSize = clean('teamSize') || (isOrg ? '' : 'Just me (1)');
+  const roleTitle = roleTitleInput || (isOrg ? 'Owner / Administrator' : 'Independent Professional');
 
-  const departments = isOrg ? ['General'] : ['Personal'];
-  const teams = isOrg ? ['Core Team'] : ['Personal'];
-  const employeeId = `emp_${uid.slice(0, 10)}`;
-
-  const departmentDefault = departments[0];
-  const teamDefault = teams[0];
-
-  async function upsertOwnProfile(orgId) {
-    const profileRef = doc(db, 'users', uid);
-    const snapshot = await getDoc(profileRef);
-    const membershipEntry = { orgId, orgName, role: 'owner', employeeId, status: 'active' };
-    if (snapshot.exists()) {
-      // Rules: email and accountType are immutable after creation; only whitelisted profile fields may change.
-      const existingMemberships = Array.isArray(snapshot.data().memberships) ? snapshot.data().memberships : [];
-      const memberships = [
-        ...existingMemberships.filter(m => m && m.orgId !== orgId),
-        membershipEntry
-      ].slice(-10);
-      await updateDoc(profileRef, {
-        username,
-        displayName: fullName,
-        ...nameFields,
-        field,
-        teamSize,
-        roleTitle,
-        organizationName: orgName,
-        memberships,
-        updatedAt: serverTimestamp()
-      });
-    } else {
-      await setDoc(profileRef, {
-        email,
-        username,
-        displayName: fullName,
-        ...nameFields,
-        accountType,
-        field,
-        teamSize,
-        roleTitle,
-        organizationName: orgName,
-        memberships: [membershipEntry],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    }
-  }
-
-  // Retries / double submits: if this account already has an active membership, reuse it.
-  const existing = await findMemberships(uid);
-  const existingActive = existing.find(m => m.status === 'active');
-  if (existingActive) {
-    const existingOrgSnap = await getDoc(doc(db, 'organizations', existingActive.orgId));
-    const existingOrgName = existingOrgSnap.exists() ? (existingOrgSnap.data().name || orgName) : orgName;
-    await upsertOwnProfile(existingActive.orgId);
-    return {
-      orgId: existingActive.orgId,
-      employeeId: existingActive.employeeId || employeeId,
-      accountType,
-      orgName: existingOrgName,
-      reused: true
-    };
-  }
-
-  const orgRef = doc(collection(db, 'organizations'));
-  const orgId = orgRef.id;
   const batch = writeBatch(db);
-
-  batch.set(orgRef, {
-    name: orgName,
-    industry: field,
-    timezone: detectTimezoneLabel(),
-    language: 'English (EN)',
-    departments,
-    teams,
-    settings: {
-      kpiConfig: { ...DEFAULT_KPI_CONFIG },
-      notifPrefs: { ...DEFAULT_NOTIF_PREFS }
-    },
-    accountType,
-    teamSize,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    createdBy: uid
-  });
-
-  batch.set(doc(db, 'organizations', orgId, 'members', uid), {
-    uid,
-    email,
-    displayName: fullName,
-    role: 'owner',
-    employeeId,
-    status: 'active',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    createdBy: uid
-  });
-
-  await batch.commit();
-
-  // The owner is now an active admin member, so rules allow creating the directory record.
-  try {
-    await setDoc(doc(db, 'organizations', orgId, 'employees', employeeId), {
-      id: employeeId,
-      name: fullName,
+  let entry;
+  if (membership) {
+    const orgSnap = await getDoc(doc(db, 'organizations', membership.orgId));
+    entry = {
+      orgId: membership.orgId,
+      orgName: orgSnap.exists() ? (orgSnap.data().name || '') : '',
+      role: membership.role,
+      employeeId: membership.employeeId ?? null,
+      status: 'active'
+    };
+  } else {
+    const orgRef = doc(collection(db, 'organizations'));
+    entry = {
+      orgId: orgRef.id,
+      orgName: isOrg ? clean('organizationName') : fullName.slice(0, 100),
+      role: 'owner',
+      employeeId: `emp_${uid.slice(0, 10)}`,
+      status: 'active'
+    };
+    const departments = isOrg ? ['General'] : ['Personal'];
+    const teams = isOrg ? ['Core Team'] : ['Personal'];
+    batch.set(orgRef, {
+      name: entry.orgName,
+      industry: field,
+      timezone: detectTimezoneLabel(),
+      language: 'English (EN)',
+      departments,
+      teams,
+      settings: {
+        kpiConfig: { ...DEFAULT_KPI_CONFIG },
+        notifPrefs: { ...DEFAULT_NOTIF_PREFS }
+      },
+      accountType,
+      teamSize,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: uid
+    });
+    batch.set(doc(orgRef, 'members', uid), {
+      uid,
+      email,
+      displayName: fullName,
+      role: 'owner',
+      employeeId: entry.employeeId,
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: uid
+    });
+    batch.set(doc(orgRef, 'employees', entry.employeeId), {
+      id: entry.employeeId,
+      name: fullName.slice(0, 120),
       initials: initialsOf(fullName),
       avatarTone: 'navy',
       title: roleTitle,
-      department: departmentDefault,
-      team: teamDefault,
+      department: departments[0],
+      team: teams[0],
       email,
       phone: '',
       location: '',
@@ -302,14 +260,45 @@ export async function createWorkspaceForUser(user, input) {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
-  } catch (err) {
-    // The membership is the source of truth; Admin Home still works without the directory row.
-    console.warn('[Worksemble] Workspace created, but the owner employee record could not be saved:', err);
   }
 
-  await upsertOwnProfile(orgId);
+  const currentKey = (profile && profile.usernameLower) || '';
+  const otherEntries = ((profile && profile.memberships) || []).filter(m => m && m.orgId !== entry.orgId);
+  const data = {
+    ...reserveUsername(batch, username, currentKey),
+    firstName,
+    lastName,
+    displayName: fullName.slice(0, 120),
+    birthDate: clean('birthDate'),
+    organizationName: entry.orgName,
+    memberships: [...otherEntries, entry].slice(-10),
+    updatedAt: serverTimestamp()
+  };
+  if (profile) {
+    batch.update(profileRef, data);
+  } else {
+    batch.set(profileRef, { ...data, email, accountType, field, teamSize, roleTitle, createdAt: serverTimestamp() });
+  }
 
-  return { orgId, employeeId, accountType, orgName, reused: false };
+  await commitWithUsername(batch, username, currentKey);
+  return { orgId: entry.orgId, employeeId: entry.employeeId, accountType, orgName: entry.orgName, reused: Boolean(membership) };
+}
+
+/** Accounts created before unique usernames existed reserve theirs on the next visit, if it is free. */
+async function reserveLegacyUsername(user, profile) {
+  if (!profile || profile.usernameLower || !isValidUsername(profile.username)) return;
+  try {
+    const db = firestore();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', user.uid), {
+      ...reserveUsername(batch, profile.username),
+      updatedAt: serverTimestamp()
+    });
+    await commitWithUsername(batch, profile.username);
+    profile.usernameLower = profile.username.toLowerCase();
+  } catch (err) {
+    console.warn('[Worksemble] Existing username could not be reserved; it must be changed on the next profile save:', err);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -332,8 +321,10 @@ export async function resolveSession(user) {
   const db = firestore();
   const memberships = await findMemberships(user.uid);
   const active = memberships.filter(m => m.status === 'active');
+  const profileSnap = await getDoc(doc(db, 'users', user.uid));
+  const userProfile = profileSnap.exists() ? profileSnap.data() : null;
   if (!active.length) {
-    return { status: memberships.length ? 'disabled' : 'onboarding', memberships };
+    return { status: memberships.length ? 'disabled' : 'onboarding', memberships, userProfile };
   }
 
   // Prefer an owner/admin membership when the account belongs to several tenants.
@@ -341,18 +332,22 @@ export async function resolveSession(user) {
   active.sort((a, b) => (roleRank[a.role] ?? 9) - (roleRank[b.role] ?? 9));
   const membership = active[0];
 
-  const [profileSnap, orgSnap] = await Promise.all([
-    getDoc(doc(db, 'users', user.uid)),
-    getDoc(doc(db, 'organizations', membership.orgId))
-  ]);
+  const orgSnap = await getDoc(doc(db, 'organizations', membership.orgId));
+  const org = orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null;
+
+  // Every account needs a profile. If it is missing, collect it before opening the workspace.
+  if (!userProfile) {
+    const accountType = membership.role === 'owner' && org ? org.accountType : 'individual';
+    return { status: 'onboarding', profileOnly: true, memberships: active, userProfile: { accountType } };
+  }
 
   return {
     status: 'workspace',
     membership,
     memberships: active,
     orgId: membership.orgId,
-    org: orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null,
-    userProfile: profileSnap.exists() ? profileSnap.data() : null
+    org,
+    userProfile
   };
 }
 
@@ -522,7 +517,8 @@ function buildCloudState(user, session, data) {
       createdAt: org && org.createdAt && timestampToDate(org.createdAt) ? timestampToDate(org.createdAt).toISOString() : '',
       departments,
       teams,
-      accountType,
+      // Describes the workspace; the person's own account type is cloud.profile.accountType.
+      accountType: (org && org.accountType) || accountType,
       teamSize
     },
     employees,
@@ -539,7 +535,8 @@ function buildCloudState(user, session, data) {
       department: (ownEmp && ownEmp.department) || departments[0],
       email,
       phone: (ownEmp && ownEmp.phone) || '',
-      location: (ownEmp && ownEmp.location) || ''
+      location: (ownEmp && ownEmp.location) || '',
+      photoURL: (userProfile && userProfile.photoURL) || ''
     },
     trainings: data ? (data.trainings || []) : [],
     templates: data ? (data.templates || []) : [],
@@ -580,11 +577,13 @@ function buildCloudState(user, session, data) {
       profile: {
         uid: user.uid,
         username,
+        usernameLower: (userProfile && userProfile.usernameLower) || '',
+        photoURL: (userProfile && userProfile.photoURL) || '',
         displayName,
         email,
         emailVerified: Boolean(user.emailVerified),
         accountType,
-        field,
+        field: (userProfile && userProfile.field) || '',
         teamSize,
         roleTitle,
         organizationName: orgName,
@@ -786,6 +785,7 @@ export async function loadWorkspace(user) {
   const session = await resolveSession(user);
   if (session.status !== 'workspace') return session;
 
+  await reserveLegacyUsername(user, session.userProfile);
   const isEmployee = session.membership.role === 'employee';
   const data = isEmployee
     ? await fetchEmployeeData(session.orgId, user.uid, session.membership.employeeId)

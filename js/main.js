@@ -2,6 +2,7 @@
  * The existing modules are classic IIFEs that attach to window.Worksemble.
  * Importing them in order preserves the original script-order behaviour while letting Vite bundle the app.
  */
+import './pwa.js';
 import './icons.js';
 import './catalog.js';
 import './training-model.js';
@@ -25,5 +26,5 @@ window.Worksemble.Firebase = { ...firebase, configured: isFirebaseConfigured };
 if (isFirebaseConfigured) {
   console.info('[Worksemble] Live mode: Firebase Auth + Firestore connected for project:', firebase.app?.options?.projectId);
 } else {
-  console.warn('[Worksemble] Firebase env vars are missing (.env.local). Running in local demo mode with sample data.');
+  console.warn('[Worksemble] Firebase env vars are missing (.env.local). Sign-in is unavailable; only the local demo can be opened.');
 }
