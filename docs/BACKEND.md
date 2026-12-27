@@ -300,7 +300,7 @@ node scripts/seed-firestore.mjs --project worksemble --with-demo-users
 
 `seed:remote` uses CLI OAuth (`scripts/lib/google-api.mjs`), the Firestore REST API and the Identity Toolkit REST API with the web API key from `.env.local` — so it works on the Spark plan without Cloud Functions. The seeder is equivalent to the Admin SDK, so it writes memberships directly rather than going through invitations.
 
-Demo accounts for `org_northline` (shared password `Worksemble#2026`; override with `--password` or `WORKSEMBLE_DEMO_PASSWORD`):
+Demo accounts for `org_northline` (the shared password is `WORKSEMBLE_DEMO_PASSWORD` in the owner's untracked `.env.local`; `node scripts/rotate-demo-password.mjs` changes it):
 
 | Email | Role | Employee link |
 | --- | --- | --- |
@@ -312,7 +312,7 @@ Demo accounts for `org_northline` (shared password `Worksemble#2026`; override w
 | `claire.b@northline.demo` | `employee` | `emp_5` |
 | `lucas.m@northline.demo` | `employee` | `emp_6` |
 
-> The demo accounts share a known password. Use them only for testing; delete/disable them before any real use.
+> The demo accounts share one password. Use them only for testing; delete/disable them before any real use.
 
 ---
 

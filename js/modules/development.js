@@ -1,4 +1,6 @@
 /* Worksemble Development Module: Growth, Templates, Training (Modular Builder & Player) */
+import { mediaSlot, uploader } from '../cloud/media.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.Development = (() => {
@@ -831,6 +833,7 @@ window.Worksemble.Development = (() => {
           </div>
         ` : `
           <textarea class="field" style="min-height:70px" data-block-idx="${idx}" data-block-field="body" placeholder="Block content or media description">${esc(blk.body || '')}</textarea>
+          ${Store.getState().cloudMode ? uploader(blk) : ''}
           ${['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
             <input class="field" style="margin-top:8px;min-height:34px;font-size:12px" data-block-idx="${idx}" data-block-field="mediaMeta" value="${esc(blk.mediaMeta || '')}" placeholder="Media reference or attachment label">
           ` : ''}
@@ -921,7 +924,12 @@ window.Worksemble.Development = (() => {
                 </ol>
               ` : ''}
 
-              ${['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
+              ${blk.media ? `
+                ${mediaSlot(blk, trn.id)}
+                <p style="margin:10px 0 0;line-height:1.6">${esc(blk.body)}</p>
+              ` : ''}
+
+              ${!blk.media && ['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
                 <div class="media-placeholder">
                   <span class="kpi-icon">${icon(meta.icon, 20)}</span>
                   <div>
@@ -1062,7 +1070,12 @@ window.Worksemble.Development = (() => {
               </ol>
             ` : ''}
 
-            ${['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
+            ${blk.media ? `
+              ${mediaSlot(blk, trn.id)}
+              <p style="margin:10px 0 0;line-height:1.6">${esc(blk.body)}</p>
+            ` : ''}
+
+            ${!blk.media && ['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
               <div class="media-placeholder">
                 <span class="kpi-icon">${icon(meta.icon, 20)}</span>
                 <div>

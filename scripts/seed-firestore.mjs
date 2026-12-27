@@ -16,7 +16,7 @@
  *   --org-id <id>         Organization document id (default: org_northline)
  *   --with-demo-users     Create Auth accounts + members for the demo people (always on for --emulator)
  *   --skip-users          Seed content only, without Auth accounts or members
- *   --password <pw>       Password for the demo accounts (default: env WORKSEMBLE_DEMO_PASSWORD or "Worksemble#2026")
+ *   --password <pw>       Password for the demo accounts (default: WORKSEMBLE_DEMO_PASSWORD from the environment or .env.local)
  *   --api-key <key>       Web API key for remote Auth sign-ups (default: read from .env.local)
  *   --no-fresh            (emulator) Keep existing documents instead of clearing the demo org/users first
  */
@@ -96,7 +96,7 @@ function loadPrototypeSeed() {
 /* Dataset builder                                                    */
 /* ------------------------------------------------------------------ */
 
-const DEMO_PASSWORD_DEFAULT = 'Worksemble#2026';
+const EMULATOR_PASSWORD = 'Emulator-only-1'; // local emulators only; the live password is never in the code
 
 /** Role mapping for the demo people; everyone else is an employee. */
 const DEMO_ROLE_OVERRIDES = {
@@ -548,7 +548,7 @@ async function runEmulator(opts) {
 
   const { state, TrainingModel } = loadPrototypeSeed();
   const accounts = buildDemoAccounts(state);
-  const password = opts.password || process.env.WORKSEMBLE_DEMO_PASSWORD || DEMO_PASSWORD_DEFAULT;
+  const password = opts.password || process.env.WORKSEMBLE_DEMO_PASSWORD || EMULATOR_PASSWORD;
   const now = new Date();
 
   /* ---- Fresh: clear the seeded org + demo accounts ---- */
@@ -623,7 +623,8 @@ async function runRemote(opts) {
   const { googleApi, PROJECT_ID } = await import('./lib/google-api.mjs');
   const projectId = opts.project || PROJECT_ID;
   const apiKey = opts.apiKey || readDotEnvLocal('VITE_FIREBASE_API_KEY');
-  const password = opts.password || process.env.WORKSEMBLE_DEMO_PASSWORD || DEMO_PASSWORD_DEFAULT;
+  const password = opts.password || process.env.WORKSEMBLE_DEMO_PASSWORD || readDotEnvLocal('WORKSEMBLE_DEMO_PASSWORD');
+  if (opts.users && !password) throw new Error('Set WORKSEMBLE_DEMO_PASSWORD in .env.local or pass --password.');
   const { state, TrainingModel } = loadPrototypeSeed();
   const accounts = buildDemoAccounts(state);
   const now = new Date();

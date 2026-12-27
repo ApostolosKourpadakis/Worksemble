@@ -15,7 +15,7 @@ import {
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'firebase/functions';
 
 const projectId = process.env.GCLOUD_PROJECT || 'demo-worksemble-test';
-const PASSWORD = process.env.WORKSEMBLE_DEMO_PASSWORD || 'Worksemble#2026';
+const PASSWORD = process.env.WORKSEMBLE_DEMO_PASSWORD || 'Emulator-only-1';
 const ORG = 'org_northline';
 
 const app = initializeApp({ apiKey: 'demo-api-key', authDomain: `${projectId}.firebaseapp.com`, projectId });

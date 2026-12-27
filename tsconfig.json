@@ -12,5 +12,5 @@
     "erasableSyntaxOnly": true,
     "types": []
   },
-  "include": ["js/**/*.ts"]
+  "include": ["js/**/*.ts", "supabase/functions/media/core.ts"]
 }

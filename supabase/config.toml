@@ -1,0 +1,5 @@
+project_id = "worksemble"
+
+[functions.media]
+# People sign in with Firebase, not Supabase, so the function checks the Firebase login itself.
+verify_jwt = false

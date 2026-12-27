@@ -1,6 +1,6 @@
 # Media Storage Options
 
-Status: research note v0.1 (2026-12-22). Decision pending – the brief says to examine free options first.
+Status: decided 2026-12-27. Training images and videos use Cloudinary with a Supabase function; see [08-media.md](08-media.md). The research below is kept for reference.
 
 Context: the app runs on the Firebase **Spark (free)** plan. Cloud Storage for Firebase now requires the **Blaze** plan. Media is needed for profile pictures, image/video/audio training blocks, Space files and chat attachments.
 

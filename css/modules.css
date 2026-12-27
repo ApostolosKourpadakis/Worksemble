@@ -132,6 +132,56 @@
   margin-bottom: 14px;
 }
 
+.media-slot {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.media-slot img,
+.media-slot video {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin: 0 auto;
+  border-radius: var(--r-sm);
+}
+
+.media-upload {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.media-upload label {
+  position: relative;
+  overflow: hidden;
+}
+
+.media-upload input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.media-upload label:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.media-upload label.is-busy {
+  opacity: .6;
+}
+
+.media-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.media-status.is-error {
+  color: var(--red);
+}
+
 .media-placeholder {
   background: var(--soft);
   border: 1px dashed var(--border);

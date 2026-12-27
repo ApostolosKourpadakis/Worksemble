@@ -53,6 +53,7 @@ import {
 import { AuthUI } from './cloud/auth-ui.js';
 import { buildProfilePatch } from './cloud/profile-model.ts';
 import { photoToDataUrl } from './cloud/photo.ts';
+import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning } from './cloud/media.ts';
 
 (() => {
   'use strict';
@@ -373,6 +374,7 @@ import { photoToDataUrl } from './cloud/photo.ts';
 
   function handleSignedOut() {
     const wasActive = hadCloudSession;
+    resetMedia();
     sessionSeq += 1;
     hadCloudSession = false;
     resolvingUid = null;
@@ -386,6 +388,7 @@ import { photoToDataUrl } from './cloud/photo.ts';
     if (!opts.force && resolvingUid === user.uid) return;
     resolvingUid = user.uid;
     const seq = ++sessionSeq;
+    resetMedia();
     hadCloudSession = true;
     appMode = 'resolving';
     AuthUI.showLoading('Loading your workspace...');
@@ -746,6 +749,7 @@ import { photoToDataUrl } from './cloud/photo.ts';
     `;
     if (UI.markRequired) UI.markRequired(appEl);
     if (window.Worksemble.Widgets) window.Worksemble.Widgets.enhance(appEl);
+    if (state.cloudMode) hydrateMedia(appEl, state.cloud.orgId);
   }
 
   function emptyPreviewProgress() {
@@ -834,10 +838,30 @@ import { photoToDataUrl } from './cloud/photo.ts';
     render();
   }
 
+  function mediaStillUploading() {
+    if (!uploadsRunning()) return false;
+    showToast('A file is still uploading. Save again when it has finished.');
+    return true;
+  }
+
+  async function addBlockMedia(fileInput) {
+    const state = Store.getState();
+    const file = fileInput.files && fileInput.files[0];
+    const draft = state.ui.builderDraft;
+    const findBlock = () => draft && draft.blocks.find(b => b.id === fileInput.dataset.mediaUpload);
+    if (!file || !findBlock()) return;
+    const media = await uploadMedia(findBlock(), file, state.cloud.orgId);
+    const blk = findBlock(); // the block may have been deleted during the upload
+    if (!media || !blk) return;
+    blk.media = media;
+    Store.save();
+    refreshUploader(blk, state.cloud.orgId);
+  }
+
   function saveBuilderTemplate() {
     const state = Store.getState();
     const draft = state.ui.builderDraft;
-    if (!draft || !draft._templateId) return;
+    if (!draft || !draft._templateId || mediaStillUploading()) return;
     if (!draft.title.trim()) {
       showToast('Please enter a template title before saving.');
       return;
@@ -881,7 +905,7 @@ import { photoToDataUrl } from './cloud/photo.ts';
   function saveBuilderTraining(publish) {
     const state = Store.getState();
     const draft = state.ui.builderDraft;
-    if (!draft) return;
+    if (!draft || mediaStillUploading()) return;
     if (!draft.title.trim()) {
       showToast('Please enter a module title before saving.');
       return;
@@ -1473,6 +1497,15 @@ import { photoToDataUrl } from './cloud/photo.ts';
         state.ui.builderModuleId = draft.modules[0].id;
         Store.save();
         render();
+        break;
+      }
+      case 'builder-remove-media': {
+        const blk = state.ui.builderDraft?.blocks.find(b => b.id === actEl.dataset.id);
+        if (blk) {
+          delete blk.media;
+          Store.save();
+          refreshUploader(blk, state.cloud.orgId);
+        }
         break;
       }
       case 'builder-dup-block': {
@@ -2314,6 +2347,10 @@ import { photoToDataUrl } from './cloud/photo.ts';
 
     if (el.id === 'prof-photo-file') {
       chooseProfilePhoto(el);
+      return;
+    }
+    if (el.dataset.mediaUpload) {
+      addBlockMedia(el);
       return;
     }
     if (el.id === 'prof-nationality') {

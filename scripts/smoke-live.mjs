@@ -22,7 +22,8 @@ const apiKey = env.VITE_FIREBASE_API_KEY;
 const projectId = env.VITE_FIREBASE_PROJECT_ID || 'worksemble';
 if (!apiKey) throw new Error('Missing VITE_FIREBASE_API_KEY in .env.local');
 
-const PASSWORD = process.env.WORKSEMBLE_DEMO_PASSWORD || 'Worksemble#2026';
+const PASSWORD = process.env.WORKSEMBLE_DEMO_PASSWORD || env.WORKSEMBLE_DEMO_PASSWORD;
+if (!PASSWORD) throw new Error('Missing WORKSEMBLE_DEMO_PASSWORD in .env.local');
 const ORG = 'org_northline';
 const base = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
 

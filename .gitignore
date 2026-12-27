@@ -13,6 +13,10 @@ dist/
 service-account*.json
 *-firebase-adminsdk-*.json
 
+# Supabase tooling
+supabase/.temp/
+supabase/.branches/
+
 # Firebase tooling
 .firebase/
 .emulator-data/
