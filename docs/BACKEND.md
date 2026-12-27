@@ -279,7 +279,7 @@ Last verified locally (all passing):
 * `npm run verify:rules` → **73/73**
 * `npm run test:e2e` → **6/6** scenarios, `npm run test:profile` → **10/10**
 * `npm run test:functions` → **13/13** (optional functions; not deployed)
-* `npm run smoke:live` → **16/16** before the username rules; rerun it after the next deploy
+* `npm run smoke:live` → **16/16** (deployed rules, 2026-12-27)
 * `npm run build` → succeeds
 * Earlier browser checks (headless Edge against the live project): organization sign-up, individual sign-up, Auth-only account onboarding, seeded owner login + live Admin Home metrics, seeded employee login, sign-out/sign-in, refresh, verification banner, placeholders, mobile layout, and demo-mode fallback (no Firebase env) all ran without console errors.
 
