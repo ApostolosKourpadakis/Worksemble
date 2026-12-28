@@ -93,10 +93,12 @@ const orgBlocks = matchBlocks(orgBody);
 
 /* Blanket access */
 const unconditional = [...firestoreRules.matchAll(/allow\s+[a-z,\s]+:\s*if\s+true\s*;/g)].map(m => m[0].trim());
-// The only public read is a single username reservation (no personal data), needed before an account exists.
+// Public reads, one document at a time, needed before an account exists: a username reservation (no personal data)
+// and an invitation, which only someone who knows its code can find.
 const publicUsernameGet = (firestoreRules.match(/match\s+\/usernames\/\{name\}\s*\{\s*allow get: if true;/g) || []).length;
-check('blanket', 'firestore.rules contains no unconditional `allow ... if true` (except username availability)',
-  publicUsernameGet === 1 && unconditional.length === 1, unconditional.join(' ; '));
+const publicCodeGets = (firestoreRules.match(/match\s+\/(invites|inviteCodes)\/\{code\}\s*\{\s*allow get: if true;/g) || []).length;
+check('blanket', 'firestore.rules contains no unconditional `allow ... if true` (except username availability and invitation codes)',
+  publicUsernameGet === 1 && publicCodeGets === 2 && unconditional.length === 3 && unconditional.every(rule => rule === 'allow get: if true;'), unconditional.join(' ; '));
 
 const signedInOnly = [...firestoreRules.matchAll(/allow\s+[a-z,\s]+:\s*if\s+(request\.auth\s*!=\s*null|signedIn\(\))\s*;/g)].map(m => m[0].trim());
 check('blanket', 'no rule allows access based only on being signed in', signedInOnly.length === 0, signedInOnly.join(' ; '));
@@ -129,7 +131,7 @@ const expectedChildren = [
   'members/{uid}', 'employees/{employeeId}', 'hrPrivate/{employeeId}', 'growth/{employeeId}',
   'trainingProgress/{employeeId}', 'trainings/{trainingId}', 'templates/{templateId}', 'activityLog/{entryId}',
   'spaces/{spaceId}', 'channels/{channelId}', 'events/{eventId}', 'tasks/{taskId}',
-  'notifications/{notificationId}', 'invites/{inviteId}'
+  'notifications/{notificationId}', 'invites/{code}', 'joinRequests/{uid}'
 ];
 const actualChildren = childPatterns(orgBody);
 const missingChildren = expectedChildren.filter(p => !actualChildren.includes(p));
@@ -251,8 +253,19 @@ const readsBlock = ntfBlock ? findBlock(matchBlocks(ntfBlock.body), 'reads/{uid}
 check('notifications', 'notifications/reads: self-only markers with readAt == request.time', Boolean(readsBlock) && /allow\s+create,\s*update:\s*if\s+isSelf\(uid\)[\s\S]*?readAt\s*==\s*request\.time/.test(readsBlock.body));
 
 /* Invites + users */
-const invitesBlock = findBlock(orgBlocks, 'invites/{inviteId}');
-check('invites', 'invites: admin read, client write denied', Boolean(invitesBlock) && /allow\s+read:\s*if\s+isAdmin\(orgId\)\s*;/.test(invitesBlock.body) && /allow\s+write:\s*if\s+false\s*;/.test(invitesBlock.body));
+const invitesBlock = findBlock(orgBlocks, 'invites/{code}');
+check('invites', 'invites: only admins list and create them, nobody changes them', Boolean(invitesBlock)
+  && /allow\s+list:\s*if\s+isAdmin\(orgId\)\s*;/.test(invitesBlock.body)
+  && /allow\s+create:\s*if\s+isAdmin\(orgId\)\s*&&\s*validInvite\(orgId,\s*code\)\s*;/.test(invitesBlock.body)
+  && /allow\s+update:\s*if\s+false\s*;/.test(invitesBlock.body));
+const codesBlock = findBlock(fsBlocks, 'inviteCodes/{code}');
+check('invites', 'inviteCodes: never listed or changed, created by admins only', Boolean(codesBlock)
+  && /allow\s+list:\s*if\s+false\s*;/.test(codesBlock.body) && /allow\s+update:\s*if\s+false\s*;/.test(codesBlock.body)
+  && /allow\s+create:[^;]*isAdmin\(request\.resource\.data\.orgId\)/.test(codesBlock.body));
+const requestsBlock = findBlock(orgBlocks, 'joinRequests/{uid}');
+check('invites', 'joinRequests: own request only, with a valid team code; admins read them', Boolean(requestsBlock)
+  && /allow\s+list:\s*if\s+isAdmin\(orgId\)\s*;/.test(requestsBlock.body) && /allow\s+update:\s*if\s+false\s*;/.test(requestsBlock.body)
+  && /allow\s+create:\s*if\s+isSelf\(uid\)[^;]*kind\s*==\s*'team'[^;]*expiresAt\s*>\s*request\.time/.test(requestsBlock.body));
 
 const usersBlock = findBlock(fsBlocks, 'users/{uid}');
 const usersCreate = (usersBlock?.body.match(/allow\s+create:[\s\S]*?;/) || [''])[0];
@@ -262,7 +275,7 @@ check('users', 'users: profile fields are validated; accountType is an enum with
   /function\s+validUserProfileFields\(\)[\s\S]*?accountType\s+in\s+\['individual',\s*'organization'\][\s\S]*?teamSize\.size\(\)\s*<=\s*40[\s\S]*?organizationName\.size\(\)\s*<=\s*100/.test(firestoreRules));
 check('users', 'users: update whitelist allows profile fields, excludes email/accountType and caps memberships',
   Boolean(usersBlock)
-  && /hasOnly\(\[[\s\S]*?'username'[\s\S]*?'roleTitle'[\s\S]*?'memberships',\s*'updatedAt'[\s\S]*?\]\)/.test(usersUpdate)
+  && /hasOnly\(\[[\s\S]*?'username'[\s\S]*?'roleTitle'[\s\S]*?'memberships',\s*'pendingJoin',\s*'updatedAt'[\s\S]*?\]\)/.test(usersUpdate)
   && !/'email'/.test(usersUpdate) && !/'accountType'/.test(usersUpdate)
   && /request\.resource\.data\.email\s*==\s*resource\.data\.email/.test(usersUpdate)
   && /memberships\.size\(\)\s*<=\s*10/.test(usersUpdate)
