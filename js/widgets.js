@@ -4,13 +4,15 @@
  * form as the accessible value holder so FormData, validation, change handlers
  * and existing selectors keep working unchanged.
  */
+import { tr, locale } from './i18n/i18n.ts';
+
 (function () {
   const W = window.Worksemble = window.Worksemble || {};
 
-  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-  const WEEKDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const MONTHS = [tr('January'), tr('February'), tr('March'), tr('April'), tr('May'), tr('June'), tr('July'), tr('August'), tr('September'), tr('October'), tr('November'), tr('December')];
+  const MONTHS_SHORT = [tr('Jan'), tr('Feb'), tr('Mar'), tr('Apr'), tr('May'), tr('Jun'), tr('Jul'), tr('Aug'), tr('Sep'), tr('Oct'), tr('Nov'), tr('Dec')];
+  const WEEKDAYS = [tr('Su'), tr('Mo'), tr('Tu'), tr('We'), tr('Th'), tr('Fr'), tr('Sa')];
+  const WEEKDAYS_LONG = [tr('Sunday'), tr('Monday'), tr('Tuesday'), tr('Wednesday'), tr('Thursday'), tr('Friday'), tr('Saturday')];
   const LAYOUT_PROPS = new Set([
     'width', 'max-width', 'min-width',
     'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
@@ -109,14 +111,13 @@
   function formatDisplayDate(iso) {
     const p = parseIsoDate(iso);
     if (!p) return '';
-    return `${MONTHS_SHORT[p.m - 1]} ${p.d}, ${p.y}`;
+    return new Date(p.y, p.m - 1, p.d, 12).toLocaleDateString(locale(), { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
   function formatLongDate(iso) {
     const p = parseIsoDate(iso);
     if (!p) return '';
-    const wd = new Date(p.y, p.m - 1, p.d, 12).getDay();
-    return `${WEEKDAYS_LONG[wd]}, ${MONTHS[p.m - 1]} ${p.d}, ${p.y}`;
+    return new Date(p.y, p.m - 1, p.d, 12).toLocaleDateString(locale(), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   }
 
   function parseTimeValue(value) {
@@ -136,7 +137,7 @@
     const t = parseTimeValue(value);
     if (!t) return '';
     const h12 = t.h24 % 12 || 12;
-    return `${pad2(h12)}:${pad2(t.m)} ${t.h24 < 12 ? 'AM' : 'PM'}`;
+    return `${pad2(h12)}:${pad2(t.m)} ${t.h24 < 12 ? tr('AM') : tr('PM')}`;
   }
 
   function timeParts(h24, m) {
@@ -370,12 +371,12 @@
       trigger.title = label;
     } else if (kind === 'date') {
       const text = formatDisplayDate(nativeEl.value);
-      if (textSpan) textSpan.textContent = text || (nativeEl.dataset.wsPlaceholder || 'Select date');
+      if (textSpan) textSpan.textContent = text || (nativeEl.dataset.wsPlaceholder || tr('Select date'));
       if (!text) trigger.classList.add('is-placeholder');
       trigger.title = text || '';
     } else if (kind === 'time') {
       const text = formatDisplayTime(nativeEl.value);
-      if (textSpan) textSpan.textContent = text || (nativeEl.dataset.wsPlaceholder || 'Select time');
+      if (textSpan) textSpan.textContent = text || (nativeEl.dataset.wsPlaceholder || tr('Select time'));
       if (!text) trigger.classList.add('is-placeholder');
       trigger.title = text || '';
     }
@@ -590,16 +591,16 @@
     const inYears = a.jump === 'years';
     let prevLabel, nextLabel, titleHtml;
     if (inDays) {
-      prevLabel = 'Previous month';
-      nextLabel = 'Next month';
-      titleHtml = `<button type="button" class="ws-cal-title" data-ws-cal="title" aria-label="Choose month and year" aria-expanded="false">${MONTHS[a.viewMonth]} ${a.viewYear}${icon('chevronDown', 13)}</button>`;
+      prevLabel = tr('Previous month');
+      nextLabel = tr('Next month');
+      titleHtml = `<button type="button" class="ws-cal-title" data-ws-cal="title" aria-label="${tr('Choose month and year')}" aria-expanded="false">${MONTHS[a.viewMonth]} ${a.viewYear}${icon('chevronDown', 13)}</button>`;
     } else if (inMonths) {
-      prevLabel = 'Previous year';
-      nextLabel = 'Next year';
-      titleHtml = `<button type="button" class="ws-cal-title" data-ws-cal="title" aria-label="Choose year" aria-expanded="true">${a.viewYear}${icon('chevronDown', 13)}</button>`;
+      prevLabel = tr('Previous year');
+      nextLabel = tr('Next year');
+      titleHtml = `<button type="button" class="ws-cal-title" data-ws-cal="title" aria-label="${tr('Choose year')}" aria-expanded="true">${a.viewYear}${icon('chevronDown', 13)}</button>`;
     } else {
-      prevLabel = 'Previous year range';
-      nextLabel = 'Next year range';
+      prevLabel = tr('Previous year range');
+      nextLabel = tr('Next year range');
       titleHtml = `<span class="ws-cal-title" aria-live="polite">${a.rangeStart} – ${a.rangeStart + 11}</span>`;
     }
     return `
@@ -645,7 +646,7 @@
   function calMonthsGrid(a) {
     const current = parseIsoDate(a.todayIso);
     return `
-      <div class="ws-cal-grid ws-cal-jump" role="grid" aria-label="Months of ${a.viewYear}">
+      <div class="ws-cal-grid ws-cal-jump" role="grid" aria-label="${tr('Months of {0}', a.viewYear)}">
         ${MONTHS.map((name, m0) => {
           const selected = m0 === a.viewMonth;
           const isCurrent = current && current.y === a.viewYear && current.m - 1 === m0;
@@ -668,7 +669,7 @@
         data-ws-cal="year" data-value="${y}" tabindex="${selected ? '0' : '-1'}"
         aria-selected="${selected ? 'true' : 'false'}" aria-label="${y}">${y}</button>`);
     }
-    return `<div class="ws-cal-grid ws-cal-jump ws-cal-years" role="grid" aria-label="Years ${start} to ${start + 11}">${years.join('')}</div>`;
+    return `<div class="ws-cal-grid ws-cal-jump ws-cal-years" role="grid" aria-label="${tr('Years {0} to {1}', start, start + 11)}">${years.join('')}</div>`;
   }
 
   function renderCalMarkup(a) {
@@ -678,8 +679,8 @@
       ${calHeader(a)}
       <div class="ws-cal-body">${body}</div>
       <div class="ws-cal-foot">
-        <button type="button" class="ws-cal-foot-btn" data-ws-cal="clear">Clear</button>
-        <button type="button" class="ws-cal-foot-btn primary" data-ws-cal="today" ${todayDisabled ? 'disabled' : ''}>Today</button>
+        <button type="button" class="ws-cal-foot-btn" data-ws-cal="clear">${tr('Clear')}</button>
+        <button type="button" class="ws-cal-foot-btn primary" data-ws-cal="today" ${todayDisabled ? 'disabled' : ''}>${tr('Today')}</button>
       </div>
     `;
   }
@@ -718,7 +719,7 @@
     pop.id = nextId('ws-cal');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-modal', 'false');
-    pop.setAttribute('aria-label', 'Choose date');
+    pop.setAttribute('aria-label', tr('Choose date'));
     pop.setAttribute('data-ws-popover', 'date');
 
     const a = {
@@ -912,21 +913,21 @@
       const selected = pd === parts.period;
       return `<button type="button" class="ws-time-opt${selected ? ' is-selected' : ''}" role="option"
         aria-selected="${selected ? 'true' : 'false'}" tabindex="${selected ? '0' : '-1'}"
-        data-ws-time-col="period" data-ws-time-val="${pd}">${pd.toUpperCase()}</button>`;
+        data-ws-time-col="period" data-ws-time-val="${pd}">${pd === 'am' ? tr('AM') : tr('PM')}</button>`;
     }).join('');
 
     return `
       <div class="ws-time-cols">
-        <div class="ws-time-col" role="listbox" aria-label="Hour">${hourBtns.join('')}</div>
-        <div class="ws-time-col" role="listbox" aria-label="Minute">${minuteBtns.join('')}</div>
-        <div class="ws-time-col ws-time-period" role="listbox" aria-label="AM or PM">${periodBtns}</div>
+        <div class="ws-time-col" role="listbox" aria-label="${tr('Hour')}">${hourBtns.join('')}</div>
+        <div class="ws-time-col" role="listbox" aria-label="${tr('Minute')}">${minuteBtns.join('')}</div>
+        <div class="ws-time-col ws-time-period" role="listbox" aria-label="${tr('AM or PM')}">${periodBtns}</div>
       </div>
       <div class="ws-time-foot">
         <span class="ws-time-preview" aria-live="polite">${formatDisplayTime(timeValue(a.h24, a.m))}</span>
         <div class="ws-time-foot-actions">
-          <button type="button" class="ws-cal-foot-btn" data-ws-time-act="clear">Clear</button>
-          <button type="button" class="ws-cal-foot-btn" data-ws-time-act="now">Now</button>
-          <button type="button" class="ws-cal-foot-btn primary" data-ws-time-act="done">Done</button>
+          <button type="button" class="ws-cal-foot-btn" data-ws-time-act="clear">${tr('Clear')}</button>
+          <button type="button" class="ws-cal-foot-btn" data-ws-time-act="now">${tr('Now')}</button>
+          <button type="button" class="ws-cal-foot-btn primary" data-ws-time-act="done">${tr('Done')}</button>
         </div>
       </div>
     `;
@@ -991,7 +992,7 @@
     pop.id = nextId('ws-time');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-modal', 'false');
-    pop.setAttribute('aria-label', 'Choose time');
+    pop.setAttribute('aria-label', tr('Choose time'));
     pop.setAttribute('data-ws-popover', 'time');
 
     const a = {

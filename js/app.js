@@ -1,4 +1,10 @@
 /* Worksemble Main Application Controller */
+import { hasAnswer, isExercise } from './modules/exercise-logic.ts';
+import { ROUTED, afterChoice, arrange, completion, copyModules, dropOption, duplicateStep, endedOption, isInside, moveStep, nextStep, optionDone, removeStep, trainingProblem, walk } from './modules/paths.ts';
+import { answerExercise } from './modules/exercises.ts';
+import { refreshPaths } from './modules/path-view.ts';
+import { cleanLook, score } from './modules/look.ts';
+import { confetti, playMotion, withEffects } from './modules/effects.ts';
 import { firebase, isFirebaseConfigured } from './cloud/firebase.js';
 import {
   onAuthChange,
@@ -51,9 +57,13 @@ import {
   advanceTask
 } from './cloud/data.js';
 import { AuthUI } from './cloud/auth-ui.js';
+import { cancelRequest, linkCode, setLinkCode } from './cloud/joining.ts';
+import { joiningAction, joiningForm, openWorkspaces } from './cloud/joining-actions.ts';
+import { requestsBanner } from './cloud/joining-view.ts';
 import { buildProfilePatch } from './cloud/profile-model.ts';
 import { photoToDataUrl } from './cloud/photo.ts';
 import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning } from './cloud/media.ts';
+import { tr, locale, setLanguage } from './i18n/i18n.ts';
 
 (() => {
   'use strict';
@@ -105,13 +115,13 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
   function describeCloudError(err) {
     const code = String(err && err.code ? err.code : '');
     if (code === 'permission-denied' || code === 'firestore/permission-denied') {
-      return 'Firestore denied access to this workspace. If you just created an account, make sure the latest security rules are deployed, then try again.';
+      return tr('Firestore denied access to this workspace. If you just created an account, make sure the latest security rules are deployed, then try again.');
     }
     if (code === 'unavailable' || code === 'firestore/unavailable') {
-      return 'Cannot reach Firestore right now. Check your internet connection and try again.';
+      return tr('Cannot reach Firestore right now. Check your internet connection and try again.');
     }
     if (code.startsWith('auth/')) return friendlyAuthError(err);
-    return (err && err.message) ? String(err.message) : 'Unexpected error while loading your workspace.';
+    return (err && err.message) ? String(err.message) : tr('Unexpected error while loading your workspace.');
   }
 
   function showToast(message) {
@@ -239,6 +249,8 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           ui.playerOrigin = params.origin || 'training';
           ui.playerIndex = 0;
           ui.playerHistory = [];
+          ui.playerHub = null;
+          ui.playerExplored = {};
           ui.playerZoom = 1;
           ui.builderPreview = false;
         } else {
@@ -357,6 +369,10 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     }
     const current = window.location.hash || '';
     if (current === lastHistoryHash) return;
+    if (cloudEnabled && takeInviteLink()) {
+      openWorkspaces(Store.getState(), render);
+      return;
+    }
     const trustedEntry = e && e.type === 'popstate' && e.state && e.state.worksemble === true && e.state.s === sessionId;
     const state = Store.getState();
     if (state.ui && state.route === 'training' && state.ui.trainingMode === 'player') {
@@ -380,7 +396,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     resolvingUid = null;
     appMode = 'auth';
     if (wasActive) clearUrlHash();
-    AuthUI.showSignin({ notice: wasActive ? 'You have been signed out.' : '' });
+    AuthUI.showSignin({ notice: wasActive ? tr('You have been signed out.') : '' });
   }
 
   async function handleAuthenticated(user, opts = {}) {
@@ -391,7 +407,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     resetMedia();
     hadCloudSession = true;
     appMode = 'resolving';
-    AuthUI.showLoading('Loading your workspace...');
+    AuthUI.showLoading(tr('Loading your workspace...'));
     try {
       const result = await loadWorkspace(user);
       if (seq !== sessionSeq) return;
@@ -403,7 +419,8 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         appMode = 'app';
         applyInitialHash(Store.getState());
         AuthUI.clear();
-        render();
+        if (linkCode()) openWorkspaces(Store.getState(), render);
+        else render();
         return;
       }
       resolvingUid = null;
@@ -413,20 +430,25 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         AuthUI.showOnboarding(user, result.userProfile, { profileOnly: Boolean(result.profileOnly) });
         return;
       }
+      if (result.status === 'waiting') {
+        appMode = 'onboarding';
+        AuthUI.showWaiting(user, result.pending);
+        return;
+      }
       if (result.status === 'disabled') {
         appMode = 'disabled';
         AuthUI.showDisabled(user);
         return;
       }
       appMode = 'error';
-      AuthUI.showError('We couldn\'t open your workspace', 'Your account is signed in, but no workspace could be resolved.');
+      AuthUI.showError(tr('We couldn\'t open your workspace'), tr('Your account is signed in, but no workspace could be resolved.'));
     } catch (err) {
       if (seq !== sessionSeq) return;
       console.error('[Worksemble] Workspace load failed:', err);
       resolvingUid = null;
       hadCloudSession = true;
       appMode = 'error';
-      AuthUI.showError('We couldn\'t load your workspace', describeCloudError(err));
+      AuthUI.showError(tr('We couldn\'t load your workspace'), describeCloudError(err));
     }
   }
 
@@ -442,7 +464,11 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         appMode = 'app';
         historyWriteMode = 'replace';
         render();
-        showToast('Workspace data refreshed from Firebase.');
+        showToast(tr('Workspace data refreshed from Firebase.'));
+      } else if (result.status === 'waiting') {
+        clearUrlHash();
+        appMode = 'onboarding';
+        AuthUI.showWaiting(user, result.pending);
       } else if (result.status === 'onboarding') {
         clearUrlHash();
         appMode = 'onboarding';
@@ -454,7 +480,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       }
     } catch (err) {
       console.error('[Worksemble] Refresh failed:', err);
-      showToast(`Could not refresh workspace: ${describeCloudError(err)}`);
+      showToast(tr('Could not refresh workspace: {0}', describeCloudError(err)));
     } finally {
       refreshing = false;
     }
@@ -465,10 +491,10 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     if (!user) return;
     try {
       await sendAccountVerification(user);
-      showToast('Verification email sent. Check your inbox (and spam folder).');
+      showToast(tr('Verification email sent. Check your inbox (and spam folder).'));
     } catch (err) {
       const code = String(err && err.code ? err.code : '');
-      if (code === 'auth/too-many-requests') showToast('Please wait a moment before requesting another email.');
+      if (code === 'auth/too-many-requests') showToast(tr('Please wait a moment before requesting another email.'));
       else showToast(friendlyAuthError(err));
     }
   }
@@ -481,7 +507,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     if (!email) return;
     try {
       await resendPasswordReset(email);
-      showToast(`Password reset email sent to ${email}.`);
+      showToast(tr('Password reset email sent to {0}.', email));
     } catch (err) {
       showToast(friendlyAuthError(err));
     }
@@ -571,41 +597,201 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     saveProgressDraft(state, trnId, empId, rec).catch(() => {});
   }
 
+  let pathNamesTimer;
+
+  /** An invitation link (#/join?code=…) is remembered until it is used, also while signing up. */
+  function takeInviteLink() {
+    const parsed = parseHash(window.location.hash);
+    if (!parsed || parsed.route !== 'join' || !parsed.params.code) return false;
+    setLinkCode(parsed.params.code);
+    clearUrlHash();
+    return true;
+  }
+
+  const joiningTools = state => ({
+    state,
+    user: firebase.auth.currentUser,
+    render,
+    toast: showToast,
+    run: task => runCloudAction(task),
+    reload() {
+      flushDraftSave(state);
+      clearUrlHash();
+      handleAuthenticated(firebase.auth.currentUser, { force: true });
+    }
+  });
+
+  const previewing = state => state.ui.playerPreview === true || state.ui.trainingMode === 'builder';
+
+  /** Forgets which answers were checked, for a fresh start. */
+  function resetPlayer(state) {
+    state.ui.playerIndex = 0;
+    state.ui.playerHistory = [];
+    state.ui.playerAttempts = {};
+    state.ui.playerHub = null;
+    state.ui.playerExplored = {};
+    state.ui.playerStreak = 0;
+    state.ui.playerRight = {};
+  }
+
+  /** Changes one answer in the training on screen and saves it, unless this is a preview. */
+  function setAnswer(state, trn, blockId, answer) {
+    const rec = previewing(state) ? playerRec(state, trn) : Store.ensureProgress(state.activeEmployeeId, trn.id);
+    if (answer === undefined) delete rec.quizDraft[blockId];
+    else rec.quizDraft[blockId] = answer;
+    if (previewing(state)) return;
+    Store.save();
+    scheduleDraftSave(state, trn.id);
+  }
+
   function playerRec(state, trn) {
-    if (state.ui.playerPreview) {
+    if (previewing(state)) {
       if (!state.ui.previewProgress) state.ui.previewProgress = { checkedBlocks: {}, quizDraft: {} };
       return state.ui.previewProgress;
     }
     return Store.getProgressRecord(state.activeEmployeeId, trn.id);
   }
 
-  // Advances one slide; a quiz answer with a branch definition jumps to its target block.
-  function playerNext(state) {
-    const trn = state.trainings.find(t => t.id === state.ui.playingTrainingId);
+  /** Goes to the next step, which can depend on the answer. */
+  const playerNext = state => inPlayer(state, () => goNext(state));
+  const playerPrev = state => inPlayer(state, () => goPrevious(state));
+
+  /** Runs an action of the player with its movement, points and celebrations. */
+  function inPlayer(state, action) {
+    withEffects(appEl, state.ui, () => {
+      const trn = Development.playingTraining(state);
+      return trn ? { trn, record: playerRec(state, trn), preview: previewing(state) } : null;
+    }, action);
+  }
+
+  /** What the screen after a completed training shows, and which training could come next. */
+  function finishedTraining(state, trn, rec) {
+    const mine = state.trainingProgress[state.activeEmployeeId] || {};
+    const next = state.trainings.find(t => t.id !== trn.id && t.status === 'published' && t.assignedTo.includes(state.activeEmployeeId) && !mine[t.id]?.completed);
+    return { type: 'finished', title: trn.title, look: trn.look, nextId: next?.id, nextTitle: next?.title, ...score(trn.blocks, rec) };
+  }
+  const celebrate = trn => { if (cleanLook(trn.look).celebrate) confetti(); };
+
+  function goNext(state) {
+    const trn = Development.playingTraining(state);
     if (!trn) return;
     const blocks = trn.blocks || [];
     const index = Math.min(Math.max(0, Number(state.ui.playerIndex) || 0), blocks.length);
     if (index >= blocks.length) return;
     const rec = playerRec(state, trn);
     const blk = blocks[index];
-    let target = index + 1;
-    if (blk && blk.type === 'quiz' && blk.branches) {
-      const picked = rec.quizDraft ? rec.quizDraft[blk.id] : undefined;
-      const branchTarget = picked !== undefined ? blk.branches[picked] : undefined;
-      if (branchTarget) {
-        const found = blocks.findIndex(x => x.id === branchTarget);
-        if (found >= 0) target = found;
+    const editable = !(state.cloudMode && rec.completed && !previewing(state));
+    if (editable && isExercise(blk) && !state.ui.playerAttempts?.[blk.id]?.checked && hasAnswer(blk, rec.quizDraft?.[blk.id])) {
+      runExercise(state, { block: blk.id, does: 'check', key: `${blk.id}-check` });
+      return;
+    }
+    const hub = state.ui.playerHub;
+    if (hub) {
+      // On past the If. When it was the last step of another option, that one ends too.
+      const choice = blocks.findIndex(b => b.id === hub.choice);
+      state.ui.playerHub = null;
+      if (editable && choice >= 0) keepDoneOption(state, trn, choice);
+      travel(state, trn, Math.max(0, choice), hub.target);
+      return;
+    }
+    if (blk.type === 'choice' && state.ui.playerExplored?.[blk.id]?.length) {
+      if (editable) keepDoneOption(state, trn, index);
+      travel(state, trn, index, afterChoice(blocks, index));
+      return;
+    }
+    let target = nextStep(blocks, index, rec);
+    if (target === null) {
+      if (trn.routed !== false) {
+        showToast(blk.type === 'choice' ? tr('Press one of the options to continue.') : tr('Answer this step first. Your answer decides what comes next.'));
+        return;
+      }
+      target = index + 1;
+    }
+    travel(state, trn, index, target);
+  }
+
+  /** Moves from step `from` to `target`. Where an option of an If ends, people first choose: go back or continue. */
+  function travel(state, trn, from, target) {
+    const { blocks } = trn;
+    const ended = endedOption(blocks, from, target);
+    if (ended) {
+      const { id } = blocks[ended.choice];
+      const explored = state.ui.playerExplored || (state.ui.playerExplored = {});
+      explored[id] = [...new Set([...(explored[id] || []), ended.option])];
+      state.ui.playerHub = { choice: id, option: ended.option, target };
+      render();
+      appEl.querySelector('.crossroads h3')?.focus({ preventScroll: true });
+      return;
+    }
+    const index = Number(state.ui.playerIndex) || 0;
+    const visited = [...(state.ui.playerHistory || []), index];
+    const again = visited.indexOf(target);
+    const rec = playerRec(state, trn);
+    if (again >= 0 && !(state.cloudMode && rec.completed && !previewing(state))) {
+      // Back to an earlier step: the question that led here can be answered again.
+      const retry = walk(blocks, rec).missing.find(step => step.reason === 'again');
+      if (retry) {
+        setAnswer(state, trn, blocks[retry.index].id, undefined);
+        delete (state.ui.playerAttempts || {})[blocks[retry.index].id];
       }
     }
-    state.ui.playerHistory = [...(state.ui.playerHistory || []), index];
+    state.ui.playerHistory = again >= 0 ? visited.slice(0, again) : visited;
     state.ui.playerIndex = target;
     render();
   }
 
+  /** Someone who finished one option and only looked into another keeps the finished one. */
+  function keepDoneOption(state, trn, choice) {
+    const rec = playerRec(state, trn);
+    const { id } = trn.blocks[choice];
+    if (optionDone(trn.blocks, choice, rec)) return;
+    const done = (state.ui.playerExplored?.[id] || []).find(option => optionDone(trn.blocks, choice, { ...rec, quizDraft: { ...rec.quizDraft, [id]: option } }));
+    if (done !== undefined) setAnswer(state, trn, id, done);
+  }
+
+  /** An option of an If was pressed: straight to its first step. A completed training can be looked through without changing it. */
+  function chooseOption(state, blockId, option) {
+    const trn = Development.playingTraining(state);
+    const index = trn ? trn.blocks.findIndex(b => b.id === blockId) : -1;
+    if (index < 0) return;
+    const rec = playerRec(state, trn);
+    if (!(state.cloudMode && rec.completed && !previewing(state))) setAnswer(state, trn, blockId, option);
+    const target = nextStep(trn.blocks, index, { ...rec, quizDraft: { ...rec.quizDraft, [blockId]: option } });
+    travel(state, trn, index, target ?? index + 1);
+  }
+
+  function backToChoice(state) {
+    const trn = Development.playingTraining(state);
+    const index = trn ? trn.blocks.findIndex(b => b.id === state.ui.playerHub?.choice) : -1;
+    state.ui.playerHub = null;
+    if (index >= 0) {
+      const history = state.ui.playerHistory || [];
+      state.ui.playerHistory = history.includes(index) ? history.slice(0, history.indexOf(index)) : history;
+      state.ui.playerIndex = index;
+    }
+    render();
+  }
+
+  /** One tap in an exercise, or Enter in a typed answer. */
+  function runExercise(state, { block, does, index, key }) {
+    const trn = Development.playingTraining(state);
+    const blk = trn && trn.blocks.find(b => b.id === block);
+    if (!blk) return;
+    const attempts = state.ui.playerAttempts || (state.ui.playerAttempts = {});
+    const attempt = attempts[block] || (attempts[block] = {});
+    const before = playerRec(state, trn).quizDraft?.[block];
+    const after = answerExercise(blk, before, attempt, does, Number(index));
+    if (after !== before) setAnswer(state, trn, block, after);
+    render();
+    // The screen was redrawn: put the keyboard back where it was.
+    (appEl.querySelector(`[data-key="${key}"]`) || appEl.querySelector(`.player-slide:not([inert]) .exercise [data-key]`))?.focus({ preventScroll: true });
+  }
+
   // Goes back through the actually visited slides (branch jumps included).
-  function playerPrev(state) {
+  function goPrevious(state) {
     const history = state.ui.playerHistory || [];
-    if (history.length) {
+    if (state.ui.playerHub) state.ui.playerHub = null; // back to the option's last step
+    else if (history.length) {
       state.ui.playerIndex = history[history.length - 1];
       state.ui.playerHistory = history.slice(0, -1);
     } else {
@@ -617,7 +803,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
   async function handleSignOut() {
     try {
       appMode = 'resolving';
-      AuthUI.showLoading('Signing out...');
+      AuthUI.showLoading(tr('Signing out...'));
       await signOutAccount();
       // onAuthChange(null) switches to the sign-in screen.
     } catch (err) {
@@ -625,7 +811,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       if (Store.getState().cloudMode) {
         appMode = 'app';
         render();
-        showToast('Could not sign out. Please try again.');
+        showToast(tr('Could not sign out. Please try again.'));
       } else {
         handleSignedOut();
       }
@@ -732,6 +918,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           ${UI.renderTopbar(state)}
           <main class="content-wrap">
             ${showVerifyBanner ? CloudPages.verificationBanner(state) : ''}
+            ${['admin_home', 'personnel'].includes(state.route) ? requestsBanner(state) : ''}
             ${profileBanner}
             ${showInstallBanner ? window.Worksemble.PWA.slot('banner') : ''}
             ${renderMainContent(state)}
@@ -769,11 +956,12 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
 
     const draft = Development.normalizeDraft({
       id: Store.uid('trn'),
-      title: template ? `${template.title} (Custom)` : 'New Interactive Training Module',
-      description: template ? template.summary : 'Structured operational learning module.',
+      title: template ? tr('{0} (Custom)', template.title) : tr('New Interactive Training Module'),
+      description: template ? template.summary : tr('Structured operational learning module.'),
       category: template ? Development.normalizeCategory(template.type) : 'Onboarding',
       department: 'All Departments',
       skillName: '',
+      look: cleanLook(template?.look),
       durationMin: template && template.durationMin ? template.durationMin : Math.max(5, clonedBlocks.length * 3),
       dueDate: '',
       status: 'draft',
@@ -806,6 +994,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       category: Development.normalizeCategory(tpl.type),
       industry: Development.normalizeIndustry(tpl.industry),
       durationMin: tpl.durationMin || 5,
+      look: cleanLook(tpl.look),
       modules: Development.cloneTemplateModules(tpl),
       blocks: []
     });
@@ -840,7 +1029,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
 
   function mediaStillUploading() {
     if (!uploadsRunning()) return false;
-    showToast('A file is still uploading. Save again when it has finished.');
+    showToast(tr('A file is still uploading. Save again when it has finished.'));
     return true;
   }
 
@@ -863,12 +1052,12 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     const draft = state.ui.builderDraft;
     if (!draft || !draft._templateId || mediaStillUploading()) return;
     if (!draft.title.trim()) {
-      showToast('Please enter a template title before saving.');
+      showToast(tr('Please enter a template title before saving.'));
       return;
     }
     const idx = state.templates.findIndex(t => t.id === draft._templateId);
     if (idx < 0) {
-      showToast('That template no longer exists.');
+      showToast(tr('That template no longer exists.'));
       return;
     }
     const groupedModules = Development.draftModulesWithBlocks(draft);
@@ -878,6 +1067,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       type: Development.normalizeCategory(draft.category),
       industry: Development.normalizeIndustry(draft.industry),
       durationMin: Math.max(1, Number(draft.durationMin) || 5),
+      look: cleanLook(draft.look),
       modules: JSON.parse(JSON.stringify(groupedModules)),
       blocks: JSON.parse(JSON.stringify(groupedModules.flatMap(m => m.blocks)))
     };
@@ -893,13 +1083,13 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       runCloudAction(async () => {
         await updateTemplate(state, draft._templateId, patch);
         applyLocal();
-        return 'Template updated. Future assignments will use the new version.';
+        return tr('Template updated. Future assignments will use the new version.');
       });
       return;
     }
     applyLocal();
     Store.save();
-    showToast('Template updated. Future assignments will use the new version.');
+    showToast(tr('Template updated. Future assignments will use the new version.'));
   }
 
   function saveBuilderTraining(publish) {
@@ -907,13 +1097,19 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     const draft = state.ui.builderDraft;
     if (!draft || mediaStillUploading()) return;
     if (!draft.title.trim()) {
-      showToast('Please enter a module title before saving.');
+      showToast(tr('Please enter a module title before saving.'));
+      return;
+    }
+    const problem = publish && trainingProblem(Development.draftModulesWithBlocks(draft).flatMap(m => m.blocks));
+    if (problem) {
+      showToast(problem);
       return;
     }
 
     const category = Development.normalizeCategory(draft.category);
     const finalModule = {
       ...JSON.parse(JSON.stringify(draft)),
+      routed: ROUTED,
       title: draft.title.trim(),
       category,
       skillName: (draft.skillName || '').trim() || category,
@@ -944,14 +1140,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           await safeNotify(state, {
             category: 'Training',
             title: `New training published: ${finalModule.title}`,
-            detail: `Assigned to ${finalModule.assignedTo.length} employee(s)${finalModule.dueDate ? ` · due ${Store.formatShortDate(finalModule.dueDate)}` : ''}.`,
+            detail: `Assigned to ${finalModule.assignedTo.length} employee(s)${finalModule.dueDate ? ` · due ${Store.formatShortDate(finalModule.dueDate, 'en-US')}` : ''}.`,
             route: 'training',
             targetId: finalModule.id,
             audience: 'all'
           });
         }
         applyLocal();
-        return publish ? 'Training module published and assigned to selected employees!' : 'Training module saved as draft.';
+        return publish ? tr('Training module published and assigned to selected employees!') : tr('Training module saved as draft.');
       });
       return;
     }
@@ -961,14 +1157,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       Store.addNotification({
         category: 'Training',
         title: `New training published: ${finalModule.title}`,
-        detail: `Assigned to ${finalModule.assignedTo.length} employee(s)${finalModule.dueDate ? ` · due ${Store.formatShortDate(finalModule.dueDate)}` : ''}.`,
+        detail: `Assigned to ${finalModule.assignedTo.length} employee(s)${finalModule.dueDate ? ` · due ${Store.formatShortDate(finalModule.dueDate, 'en-US')}` : ''}.`,
         route: 'training',
         targetId: finalModule.id,
         audience: 'all'
       });
     }
     Store.save();
-    showToast(publish ? 'Training module published and assigned to selected employees!' : 'Training module saved as draft.');
+    showToast(publish ? tr('Training module published and assigned to selected employees!') : tr('Training module saved as draft.'));
   }
 
   function exportReportCsv(state) {
@@ -978,7 +1174,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       data.headers.map(csvEscape).join(','),
       ...data.rows.map(r => r.map(csvEscape).join(','))
     ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF', lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -987,7 +1183,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('CSV report exported.');
+    showToast(tr('CSV report exported.'));
   }
 
   /* ------------------------------------------------------------------ */
@@ -1036,7 +1232,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       add(control.closest('.field-block') || form, text);
       first = first || control.closest('.field-block');
     });
-    const summary = message || (first ? 'Check the highlighted fields. Nothing has been saved yet.' : '');
+    const summary = message || (first ? tr('Check the highlighted fields. Nothing has been saved yet.') : '');
     if (summary) add(form.querySelector('.profile-save-bar'), summary);
     if (first) first.scrollIntoView({ block: 'center' });
   }
@@ -1063,7 +1259,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       certifications: value('certifications').split('\n'),
       interests: value('interests').split(',')
     });
-    if (customNationality && !patch.nationality) errors.nationalityOther = 'Enter your nationality or choose one from the list.';
+    if (customNationality && !patch.nationality) errors.nationalityOther = tr('Enter your nationality or choose one from the list.');
     showProfileErrors(form, errors);
     if (Object.keys(errors).length) return;
 
@@ -1084,13 +1280,13 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           Object.assign(person, { name, initials }, department ? { department } : {});
         });
       }
-      showToast(directorySynced ? 'Profile saved.' : 'Profile saved, but your team directory entry could not be updated.');
+      showToast(directorySynced ? tr('Profile saved.') : tr('Profile saved, but your team directory entry could not be updated.'));
       if (Store.getState().route !== 'profile') return;
       document.getElementById('profile-details-form')?.scrollIntoView({ block: 'start' });
     } catch (err) {
       console.error('[Worksemble] Profile save failed:', err);
       if (err.code === 'username-taken') showProfileErrors(form, { username: err.message });
-      else showProfileErrors(form, {}, `Your changes were not saved. ${describeCloudError(err)}`);
+      else showProfileErrors(form, {}, tr('Your changes were not saved. {0}', describeCloudError(err)));
     } finally {
       delete form.dataset.busy;
       button.disabled = false;
@@ -1283,7 +1479,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       }
       case 'switch-role': {
         if (state.cloudMode) {
-          showToast('Role switching is disabled in live mode.');
+          showToast(tr('Role switching is disabled in live mode.'));
           break;
         }
         const nextRole = actEl.dataset.role;
@@ -1298,7 +1494,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           state.route = 'admin_home';
         }
         Store.save();
-        showToast(nextRole === 'employee' ? 'Switched to Employee Experience.' : 'Switched to Admin Experience.');
+        showToast(nextRole === 'employee' ? tr('Switched to Employee Experience.') : tr('Switched to Admin Experience.'));
         break;
       }
       case 'toggle-theme':
@@ -1362,43 +1558,43 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'delete-template': {
         const tpl = state.templates.find(t => t.id === actEl.dataset.id);
         if (!tpl) break;
-        if (!confirm(`Delete template "${tpl.title}"? Trainings already created from it are not affected.`)) break;
+        if (!confirm(tr('Delete template "{0}"? Trainings already created from it are not affected.', tpl.title))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             await deleteTemplate(state, tpl.id);
             state.templates = state.templates.filter(t => t.id !== tpl.id);
             if (state.ui.previewTemplateId === tpl.id) state.ui.previewTemplateId = null;
-            return 'Template deleted.';
+            return tr('Template deleted.');
           });
           break;
         }
         state.templates = state.templates.filter(t => t.id !== tpl.id);
         if (state.ui.previewTemplateId === tpl.id) state.ui.previewTemplateId = null;
         Store.save();
-        showToast('Template deleted.');
+        showToast(tr('Template deleted.'));
         break;
       }
       case 'delete-training': {
         const trn = state.trainings.find(t => t.id === actEl.dataset.id);
         if (!trn) break;
         if (state.cloudMode && !isOrgAdmin(state)) {
-          showToast('Only workspace owners and admins can delete training modules.');
+          showToast(tr('Only workspace owners and admins can delete training modules.'));
           break;
         }
-        if (!confirm(`Delete training module "${trn.title}"? Completion records for this module will no longer be shown.`)) break;
+        if (!confirm(tr('Delete training module "{0}"? Completion records for this module will no longer be shown.', trn.title))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             await deleteTraining(state, trn.id);
             state.trainings = state.trainings.filter(t => t.id !== trn.id);
             Object.values(state.trainingProgress).forEach(byTrn => { delete byTrn[trn.id]; });
-            return 'Training module deleted.';
+            return tr('Training module deleted.');
           });
           break;
         }
         state.trainings = state.trainings.filter(t => t.id !== trn.id);
         Object.values(state.trainingProgress).forEach(byTrn => { delete byTrn[trn.id]; });
         Store.save();
-        showToast('Training module deleted.');
+        showToast(tr('Training module deleted.'));
         break;
       }
       case 'save-builder-template':
@@ -1413,8 +1609,21 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         break;
       case 'toggle-builder-preview':
         state.ui.builderPreview = !state.ui.builderPreview;
+        resetPlayer(state);
+        state.ui.previewProgress = emptyPreviewProgress();
         render();
         break;
+      case 'builder-look': {
+        const draft = state.ui.builderDraft;
+        if (!draft) break;
+        const { look: key, value } = actEl.dataset;
+        draft.look = { ...cleanLook(draft.look), [key]: value };
+        Store.save();
+        render();
+        if (key === 'motion') playMotion(appEl.querySelector('[data-look-sample]'), value);
+        appEl.querySelector(`[data-look="${key}"][data-value="${value}"]`)?.focus({ preventScroll: true });
+        break;
+      }
       case 'builder-add-block':
         if (state.ui.builderDraft) {
           const draft = state.ui.builderDraft;
@@ -1427,19 +1636,12 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         }
         break;
       case 'builder-move-block': {
+        const draft = state.ui.builderDraft;
         const idx = Number(actEl.dataset.idx);
-        const dir = Number(actEl.dataset.dir);
-        const arr = state.ui.builderDraft?.blocks;
-        if (arr && arr[idx]) {
-          const modId = arr[idx].moduleId;
-          let target = idx + dir;
-          while (target >= 0 && target < arr.length && arr[target].moduleId !== modId) target += dir;
-          if (target >= 0 && target < arr.length) {
-            const [item] = arr.splice(idx, 1);
-            arr.splice(target, 0, item);
-            Store.save();
-            render();
-          }
+        if (draft?.blocks[idx]) {
+          draft.blocks = moveStep(draft.blocks, idx, Number(actEl.dataset.dir));
+          Store.save();
+          render();
         }
         break;
       }
@@ -1453,7 +1655,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         draft.modules = Array.isArray(draft.modules) ? draft.modules : [];
         const mod = {
           id: Store.uid('mod'),
-          title: `Module ${draft.modules.length + 1}`,
+          title: tr('Module {0}', draft.modules.length + 1),
           description: '',
           category: draft.category || 'Onboarding',
           order: draft.modules.length
@@ -1483,15 +1685,15 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         if (!draft) break;
         const id = actEl.dataset.id;
         if (draft.modules.length <= 1) {
-          showToast('A training needs at least one module.');
+          showToast(tr('A training needs at least one module.'));
           break;
         }
         if (draft.blocks.some(blk => blk.moduleId === id)) {
-          showToast('Move or delete this module’s blocks first.');
+          showToast(tr('Move or delete this module’s blocks first.'));
           break;
         }
         const mod = draft.modules.find(m => m.id === id) || {};
-        if (!confirm(`Delete module "${mod.title || 'this module'}"?`)) break;
+        if (!confirm(tr('Delete module "{0}"?', mod.title || tr('this module')))) break;
         draft.modules = draft.modules.filter(m => m.id !== id);
         draft.modules.forEach((m, i) => { m.order = i; });
         state.ui.builderModuleId = draft.modules[0].id;
@@ -1509,25 +1711,70 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         break;
       }
       case 'builder-dup-block': {
+        const draft = state.ui.builderDraft;
         const idx = Number(actEl.dataset.idx);
-        const arr = state.ui.builderDraft?.blocks;
-        if (arr && arr[idx]) {
-          const copy = JSON.parse(JSON.stringify(arr[idx]));
-          copy.id = Store.uid('blk');
-          arr.splice(idx + 1, 0, copy);
+        if (draft?.blocks[idx]) {
+          draft.blocks = duplicateStep(draft.blocks, idx, () => Store.uid('blk'));
           Store.save();
           render();
         }
         break;
       }
       case 'builder-del-block': {
+        const draft = state.ui.builderDraft;
         const idx = Number(actEl.dataset.idx);
-        const arr = state.ui.builderDraft?.blocks;
-        if (arr) {
-          arr.splice(idx, 1);
+        if (draft?.blocks[idx]) {
+          const count = draft.blocks.filter((_, i) => isInside(draft.blocks, i, idx)).length;
+          if (count && !confirm(tr('Delete “{0}” together with the steps in its options ({1})?', draft.blocks[idx].title || '', count))) break;
+          draft.blocks = removeStep(draft.blocks, idx);
           Store.save();
           render();
         }
+        break;
+      }
+      case 'builder-if-back': {
+        const blk = state.ui.builderDraft?.blocks[Number(actEl.dataset.idx)];
+        if (!blk) break;
+        if (blk.once) delete blk.once;
+        else blk.once = true;
+        Store.save();
+        break;
+      }
+      case 'builder-show-block': {
+        const blk = state.ui.builderDraft?.blocks.find(b => b.id === actEl.dataset.id);
+        if (!blk) break;
+        if (blk.moduleId) state.ui.builderModuleId = blk.moduleId;
+        render();
+        document.getElementById(`block-${blk.id}`)?.scrollIntoView({ block: 'center' });
+        break;
+      }
+      case 'builder-multi-correct': {
+        const blk = state.ui.builderDraft?.blocks[Number(actEl.dataset.idx)];
+        if (blk) {
+          const opt = Number(actEl.dataset.opt);
+          blk.correct = (blk.correct || []).filter(i => i !== opt).concat(actEl.checked ? opt : []).sort((a, b) => a - b);
+          Store.save();
+        }
+        break;
+      }
+      case 'builder-add-row':
+      case 'builder-remove-row': {
+        const blk = state.ui.builderDraft?.blocks[Number(actEl.dataset.idx)];
+        if (!blk) break;
+        const row = Number(actEl.dataset.row);
+        if (action === 'builder-remove-row') {
+          if (blk.type === 'match') blk.pairs.splice(row, 1);
+          else {
+            const draft = state.ui.builderDraft;
+            const idx = Number(actEl.dataset.idx);
+            const count = draft.blocks.filter((_, i) => isInside(draft.blocks, i, idx, row)).length;
+            if (count && !confirm(tr('Remove the option “{0}” together with its steps ({1})?', blk.options[row] || '', count))) break;
+            draft.blocks = dropOption(draft.blocks, idx, row);
+          }
+        } else if (blk.type === 'match') blk.pairs.push({ left: '', right: '' });
+        else blk.options.push('');
+        Store.save();
+        render();
         break;
       }
       case 'builder-quiz-correct': {
@@ -1560,16 +1807,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'save-builder-as-template': {
         const d = state.ui.builderDraft;
         if (!d) break;
-        const modules = Development.draftModulesWithBlocks(d).map(m => ({
-          ...m,
-          blocks: m.blocks.map(blk => ({ ...JSON.parse(JSON.stringify(blk)), id: Store.uid('blk') }))
-        }));
+        const modules = copyModules(Development.draftModulesWithBlocks(d), () => Store.uid('blk'));
         const tplPayload = {
-          title: d.title || 'Custom Template',
+          title: d.title || tr('Custom Template'),
           industry: 'Cross-Industry',
           type: Development.normalizeCategory(d.category),
           durationMin: Math.max(1, Number(d.durationMin) || 5),
-          summary: d.description || 'Saved from Training Modular Builder.',
+          look: cleanLook(d.look),
+          summary: d.description || tr('Saved from Training Modular Builder.'),
           modules,
           blocks: modules.flatMap(m => m.blocks)
         };
@@ -1577,22 +1822,28 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           runCloudAction(async () => {
             const saved = await createTemplate(state, tplPayload);
             state.templates.unshift(saved);
-            return 'Saved as a reusable template in Development → Templates!';
+            return tr('Saved as a reusable template in Development → Templates!');
           });
           break;
         }
         state.templates.unshift({ id: Store.uid('tpl'), ...tplPayload });
         Store.save();
-        showToast('Saved as a reusable template in Development → Templates!');
+        showToast(tr('Saved as a reusable template in Development → Templates!'));
         break;
       }
       case 'quick-publish-training': {
         const trn = state.trainings.find(t => t.id === actEl.dataset.id);
         if (!trn) break;
+        const problem = trainingProblem(trn.blocks);
+        if (problem) {
+          showToast(problem);
+          break;
+        }
         if (state.cloudMode) {
           runCloudAction(async () => {
             await publishTraining(state, trn);
             trn.status = 'published';
+            trn.routed = ROUTED;
             trn.updatedAt = Store.shiftDate(0);
             await safeNotify(state, {
               category: 'Training',
@@ -1602,7 +1853,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
               targetId: trn.id,
               audience: 'all'
             });
-            return 'Training module published!';
+            return tr('Training module published!');
           });
           break;
         }
@@ -1616,7 +1867,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           audience: 'all'
         });
         Store.save();
-        showToast('Training module published!');
+        showToast(tr('Training module published!'));
         break;
       }
       case 'start-training': {
@@ -1624,17 +1875,16 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         if (!trn) break;
         const isPreview = actEl.dataset.preview === '1' || state.role !== 'employee';
         if (!isPreview && trn.status !== 'published') {
-          showToast('This module is still a draft and is not yet open to employees.');
+          showToast(tr('This module is still a draft and is not yet open to employees.'));
           break;
         }
         if (!isPreview && !trn.assignedTo.includes(state.activeEmployeeId)) {
-          showToast('This module is not assigned to the active employee. Use Preview Player to review it.');
+          showToast(tr('This module is not assigned to the active employee. Use Preview Player to review it.'));
           break;
         }
         state.ui.playerOrigin = state.route;
         state.ui.playerPreview = isPreview;
-        state.ui.playerIndex = 0;
-        state.ui.playerHistory = [];
+        resetPlayer(state);
         state.ui.playerZoom = 1;
         state.route = 'training';
         state.ui.trainingMode = 'player';
@@ -1672,34 +1922,39 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         state.ui.playingTrainingId = null;
         state.ui.playerPreview = false;
         state.ui.playerOrigin = null;
-        state.ui.playerIndex = 0;
-        state.ui.playerHistory = [];
+        resetPlayer(state);
         state.route = ['growth', 'employee_hub', 'training'].includes(origin) ? origin : 'training';
         render();
         break;
       }
       case 'player-pick-quiz': {
-        const trn = state.trainings.find(t => t.id === state.ui.playingTrainingId);
+        const trn = Development.playingTraining(state);
         if (!trn) break;
         const blockId = actEl.dataset.block;
         const opt = Number(actEl.dataset.opt);
-        const isPreview = state.ui.playerPreview === true;
-        if (isPreview) {
-          if (!state.ui.previewProgress) state.ui.previewProgress = { checkedBlocks: {}, quizDraft: {} };
-          const pp = state.ui.previewProgress;
-          if (!pp.quizDraft) pp.quizDraft = {};
-          if (pp.quizDraft[blockId] === opt) delete pp.quizDraft[blockId];
-          else pp.quizDraft[blockId] = opt;
-        } else {
-          const rec = Store.ensureProgress(state.activeEmployeeId, trn.id);
-          if (rec.quizDraft[blockId] === opt) delete rec.quizDraft[blockId];
-          else rec.quizDraft[blockId] = opt;
-          Store.save();
-          scheduleDraftSave(state, trn.id);
-        }
-        render();
+        inPlayer(state, () => {
+          setAnswer(state, trn, blockId, playerRec(state, trn).quizDraft?.[blockId] === opt ? undefined : opt);
+          render();
+        });
         break;
       }
+      case 'player-choose':
+        inPlayer(state, () => chooseOption(state, actEl.dataset.block, Number(actEl.dataset.opt)));
+        break;
+      case 'player-back-to-choice':
+        inPlayer(state, () => backToChoice(state));
+        break;
+      case 'player-exercise':
+        inPlayer(state, () => runExercise(state, { ...actEl.dataset }));
+        break;
+      case 'player-goto':
+        inPlayer(state, () => {
+          state.ui.playerHub = null;
+          state.ui.playerHistory = (actEl.dataset.before || '').split(',').filter(Boolean).map(Number);
+          state.ui.playerIndex = Number(actEl.dataset.index) || 0;
+          render();
+        });
+        break;
       case 'player-next':
         playerNext(state);
         break;
@@ -1707,8 +1962,8 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         playerPrev(state);
         break;
       case 'player-restart':
-        state.ui.playerIndex = 0;
-        state.ui.playerHistory = [];
+        resetPlayer(state);
+        state.ui.previewProgress = emptyPreviewProgress();
         render();
         break;
       case 'player-zoom': {
@@ -1722,38 +1977,40 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         const trn = state.trainings.find(t => t.id === actEl.dataset.id);
         if (!trn) break;
         if (state.ui.playerPreview) {
-          showToast('Preview Mode does not record completion. Open the module from My Training as an employee to complete it for real.');
+          showToast(tr('Preview Mode does not record completion. Open the module from My Training as an employee to complete it for real.'));
           break;
         }
         if (state.cloudMode) {
           const empId = myEmployeeId();
           if (!empId) {
-            showToast('Your account is not linked to an employee record yet.');
+            showToast(tr('Your account is not linked to an employee record yet.'));
             break;
           }
           if (trn.status !== 'published') {
-            showToast('This module is still a draft and cannot be completed.');
+            showToast(tr('This module is still a draft and cannot be completed.'));
             break;
           }
           const rec = Store.getProgressRecord(empId, trn.id);
           if (rec.completed) {
-            showToast('This module is already completed.');
+            showToast(tr('This module is already completed.'));
             break;
           }
           const missing = Development.getMissingRequirements(trn, rec);
           if (missing.length) {
-            showToast(`Still needed: ${missing[0]}${missing.length > 1 ? ` (+${missing.length - 1} more)` : ''}.`);
+            showToast(tr('Still needed: {0}{1}.', missing[0], missing.length > 1 ? ` ${tr('(+{0} more)', missing.length - 1)}` : ''));
             break;
           }
           clearTimeout(draftSaveTimer);
           draftSaveTimer = null;
           runCloudAction(async () => {
+            // Everything was answered correctly, so this is what the security rules expect. It leaves out answers
+            // to steps that were removed later, and different spellings of a typed answer.
             await completeTrainingProgress(state, trn.id, empId, {
-              checkedBlocks: rec.checkedBlocks,
-              quizDraft: rec.quizDraft,
+              ...completion(Development.rulesBlocks(state, trn), rec, trn.routed !== false),
               startedAt: rec.startedAt || Store.shiftDate(0)
             });
             const local = Store.ensureProgress(empId, trn.id);
+            const done = finishedTraining(state, trn, rec);
             local.completed = true;
             local.score = 100;
             local.completedAt = Store.shiftDate(0);
@@ -1776,7 +2033,9 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             state.ui.trainingMode = 'library';
             state.ui.playingTrainingId = null;
             state.ui.playerOrigin = null;
-            return 'Training completed and saved to your record.';
+            state.modal = done;
+            celebrate(trn);
+            return tr('Training completed and saved to your record.');
           });
           break;
         }
@@ -1785,6 +2044,8 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           showToast(res.message);
           break;
         }
+        state.modal = finishedTraining(state, trn, playerRec(state, trn));
+        celebrate(trn);
         state.ui.trainingMode = 'library';
         state.ui.playingTrainingId = null;
         state.ui.playerOrigin = null;
@@ -1851,7 +2112,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             if (completing) {
               await safeLog(state, { empId, type: 'goal', text: `Development goal marked complete: “${g.title}”` });
             }
-            return 'Goal status updated.';
+            return tr('Goal status updated.');
           });
           break;
         }
@@ -1889,19 +2150,19 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'delete-department': {
         const name = actEl.dataset.name;
         const id = actEl.dataset.id;
-        if (!confirm(`Delete department "${name}"?`)) break;
+        if (!confirm(tr('Delete department "{0}"?', name))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             const remaining = await deleteDepartment(state, { id, name });
             state.departments = (state.departments || []).filter(d => d.name !== name);
             state.organization.departments = remaining;
-            return 'Department deleted.';
+            return tr('Department deleted.');
           });
           break;
         }
         state.organization.departments = state.organization.departments.filter(d => d !== name);
         Store.save();
-        showToast('Department deleted.');
+        showToast(tr('Department deleted.'));
         break;
       }
       case 'open-create-group':
@@ -1915,18 +2176,18 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'delete-group': {
         const id = actEl.dataset.id;
         const name = actEl.dataset.name;
-        if (!confirm(`Delete group "${name}"?`)) break;
+        if (!confirm(tr('Delete group "{0}"?', name))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             await deleteGroup(state, id);
             state.groups = (state.groups || []).filter(g => g.id !== id);
-            return 'Group deleted.';
+            return tr('Group deleted.');
           });
           break;
         }
         state.groups = (state.groups || []).filter(g => g.id !== id);
         Store.save();
-        showToast('Group deleted.');
+        showToast(tr('Group deleted.'));
         break;
       }
       case 'open-create-project':
@@ -1940,20 +2201,32 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'delete-project': {
         const id = actEl.dataset.id;
         const name = actEl.dataset.name;
-        if (!confirm(`Delete project "${name}"?`)) break;
+        if (!confirm(tr('Delete project "{0}"?', name))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             await deleteProject(state, id);
             state.projects = (state.projects || []).filter(p => p.id !== id);
-            return 'Project deleted.';
+            return tr('Project deleted.');
           });
           break;
         }
         state.projects = (state.projects || []).filter(p => p.id !== id);
         Store.save();
-        showToast('Project deleted.');
+        showToast(tr('Project deleted.'));
         break;
       }
+      case 'open-workspaces':
+      case 'switch-workspace':
+      case 'open-access':
+      case 'open-join-request':
+      case 'copy-invite':
+      case 'create-invite':
+      case 'cancel-invite':
+      case 'remove-access':
+      case 'decline-request':
+      case 'cancel-join-request':
+        if (state.cloudMode) joiningAction(action, actEl, joiningTools(state));
+        break;
       case 'open-add-person':
         state.modal = { type: 'add_person' };
         render();
@@ -1964,7 +2237,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         break;
       case 'preview-as-employee':
         if (state.cloudMode) {
-          showToast('Previewing as an employee is only available in the demo workspace.');
+          showToast(tr('Previewing as an employee is only available in the demo workspace.'));
           break;
         }
         state.activeEmployeeId = actEl.dataset.id;
@@ -1972,7 +2245,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         state.route = 'employee_hub';
         state.modal = null;
         Store.save();
-        showToast(`Now viewing as ${Store.getActiveEmployee().name}.`);
+        showToast(tr('Now viewing as {0}.', Store.getActiveEmployee().name));
         break;
       case 'select-channel':
         state.ui.selectedChannelId = actEl.dataset.id;
@@ -1998,7 +2271,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             const next = await pinMessage(state, channelId, messageId, pinned);
             const ch = state.channels.find(c => c.id === channelId);
             if (ch) ch.pinnedMessageIds = next;
-            return pinned ? 'Message pinned.' : 'Message unpinned.';
+            return pinned ? tr('Message pinned.') : tr('Message unpinned.');
           });
           break;
         }
@@ -2014,18 +2287,18 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'delete-message': {
         const channelId = actEl.dataset.channel;
         const messageId = actEl.dataset.id;
-        if (!confirm('Delete this message?')) break;
+        if (!confirm(tr('Delete this message?'))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             await deleteMessage(state, channelId, messageId);
             state.messages = state.messages.filter(m => m.id !== messageId);
-            return 'Message deleted.';
+            return tr('Message deleted.');
           });
           break;
         }
         state.messages = state.messages.filter(m => m.id !== messageId);
         Store.save();
-        showToast('Message deleted.');
+        showToast(tr('Message deleted.'));
         break;
       }
       case 'open-new-channel':
@@ -2060,23 +2333,23 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         const hasChildren = (state.spaceFolders || []).some(f => f.parentId === id)
           || (state.spaceDocs || []).some(d => d.folderId === id);
         if (hasChildren) {
-          showToast('Move this folder’s contents first.');
+          showToast(tr('Move this folder’s contents first.'));
           break;
         }
-        if (!confirm(`Delete folder "${name}"?`)) break;
+        if (!confirm(tr('Delete folder "{0}"?', name))) break;
         if (state.cloudMode) {
           runCloudAction(async () => {
             await deleteSpaceFolder(state, spaceId, id);
             state.spaceFolders = (state.spaceFolders || []).filter(f => f.id !== id);
             if (state.ui.spaceFolderId === id) state.ui.spaceFolderId = null;
-            return 'Folder deleted.';
+            return tr('Folder deleted.');
           });
           break;
         }
         state.spaceFolders = (state.spaceFolders || []).filter(f => f.id !== id);
         if (state.ui.spaceFolderId === id) state.ui.spaceFolderId = null;
         Store.save();
-        showToast('Folder deleted.');
+        showToast(tr('Folder deleted.'));
         break;
       }
       case 'open-add-announcement':
@@ -2140,21 +2413,21 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         if (!ev) break;
         if (state.cloudMode) {
           if (!isOrgAdmin(state)) {
-            showToast('Only workspace owners and admins can delete events.');
+            showToast(tr('Only workspace owners and admins can delete events.'));
             break;
           }
           runCloudAction(async () => {
             await deleteEvent(state, ev.id);
             state.events = state.events.filter(x => x.id !== ev.id);
             state.modal = null;
-            return 'Event removed from calendar.';
+            return tr('Event removed from calendar.');
           });
           break;
         }
         state.events = state.events.filter(ev => ev.id !== actEl.dataset.id);
         state.modal = null;
         Store.save();
-        showToast('Event removed from calendar.');
+        showToast(tr('Event removed from calendar.'));
         break;
       }
       case 'open-create-task':
@@ -2174,7 +2447,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             if (res.status === 'done' && prev !== 'done') {
               safeLog(state, { empId: t.assigneeId, type: 'task', text: `Completed task “${t.title}”` });
             }
-            return `Task moved to ${res.status === 'done' ? 'Completed' : res.status === 'in_progress' ? 'In Progress' : 'To Do'}.`;
+            return tr('Task moved to {0}.', res.status === 'done' ? tr('Completed') : res.status === 'in_progress' ? tr('In Progress') : tr('To Do'));
           });
           break;
         }
@@ -2188,7 +2461,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         }
         Store.save();
         render();
-        showToast(`Task moved to ${t.status === 'done' ? 'Completed' : t.status === 'in_progress' ? 'In Progress' : 'To Do'}.`);
+        showToast(tr('Task moved to {0}.', t.status === 'done' ? tr('Completed') : t.status === 'in_progress' ? tr('In Progress') : tr('To Do')));
         break;
       }
 
@@ -2196,7 +2469,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       case 'toggle-kpi': {
         const key = actEl.dataset.key;
         if (state.cloudMode && !isOrgAdmin(state)) {
-          showToast('Only workspace owners and admins can change KPI widgets.');
+          showToast(tr('Only workspace owners and admins can change KPI widgets.'));
           break;
         }
         const prevValue = !!state.kpiConfig[key];
@@ -2239,10 +2512,10 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         Store.save();
         if (state.cloudMode) {
           markAllNotificationsRead(state, unreadIds)
-            .then(() => showToast('All notifications marked as read.'))
+            .then(() => showToast(tr('All notifications marked as read.')))
             .catch(err => showToast(describeCloudError(err)));
         } else {
-          showToast('All notifications marked as read.');
+          showToast(tr('All notifications marked as read.'));
         }
         break;
       }
@@ -2262,9 +2535,9 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         break;
       case 'reset-demo-data':
         if (state.cloudMode) break;
-        if (confirm('Reset all Worksemble demo data back to initial defaults?')) {
+        if (confirm(tr('Reset all Worksemble demo data back to initial defaults?'))) {
           Store.reset();
-          showToast('Demo workspace restored to initial defaults.');
+          showToast(tr('Demo workspace restored to initial defaults.'));
         }
         break;
     }
@@ -2317,11 +2590,32 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       return;
     }
 
+    if (el.dataset.exerciseText) {
+      const trn = Development.playingTraining(state);
+      if (!trn) return;
+      const attempt = (state.ui.playerAttempts || {})[el.dataset.exerciseText];
+      const wasChecked = attempt && (attempt.checked || attempt.hint);
+      if (attempt) Object.assign(attempt, { checked: false, hint: false });
+      setAnswer(state, trn, el.dataset.exerciseText, el.value || undefined);
+      if (wasChecked) {
+        const caret = el.selectionStart;
+        render();
+        const input = appEl.querySelector(`[data-exercise-text="${el.dataset.exerciseText}"]`);
+        input?.focus({ preventScroll: true });
+        input?.setSelectionRange(caret, caret);
+      }
+      return;
+    }
+
     if (el.dataset.blockIdx !== undefined && state.ui.builderDraft) {
       const blk = state.ui.builderDraft.blocks[Number(el.dataset.blockIdx)];
       if (!blk) return;
       if (el.dataset.blockField === 'itemsText') {
         blk.items = el.value.split('\n').map(s => s.trim()).filter(Boolean);
+      } else if (el.dataset.blockField === 'answersText') {
+        blk.answers = el.value.split('\n').map(s => s.trim()).filter(Boolean);
+      } else if (el.dataset.pair !== undefined) {
+        blk.pairs[Number(el.dataset.pair)][el.dataset.side] = el.value;
       } else if (el.dataset.blockOpt !== undefined) {
         blk.options = blk.options || ['', '', ''];
         blk.options[Number(el.dataset.blockOpt)] = el.value;
@@ -2329,6 +2623,15 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         blk[el.dataset.blockField] = el.value;
       }
       Store.save();
+      if (el.dataset.blockField === 'title' || el.dataset.blockOpt !== undefined) {
+        clearTimeout(pathNamesTimer);
+        pathNamesTimer = setTimeout(() => {
+          const draft = Store.getState().ui.builderDraft;
+          if (!draft) return;
+          refreshPaths(appEl, Development.orderedBlocks(draft));
+          if (window.Worksemble.Widgets) window.Worksemble.Widgets.enhance(appEl);
+        }, 300);
+      }
     }
   });
 
@@ -2369,32 +2672,64 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       return;
     }
 
-    if (el.dataset.action === 'player-toggle-check') {
-      const trn = state.trainings.find(t => t.id === state.ui.playingTrainingId);
-      if (!trn) return;
-      if (state.ui.playerPreview) {
-        const pp = state.ui.previewProgress || (state.ui.previewProgress = { checkedBlocks: {}, quizDraft: {} });
-        if (el.checked) pp.checkedBlocks[el.dataset.key] = true;
-        else delete pp.checkedBlocks[el.dataset.key];
-      } else {
-        const rec = Store.ensureProgress(state.activeEmployeeId, trn.id);
-        if (el.checked) rec.checkedBlocks[el.dataset.key] = true;
-        else delete rec.checkedBlocks[el.dataset.key];
-        Store.save();
-        scheduleDraftSave(state, trn.id);
-      }
-      render();
+    if (el.dataset.lookSwitch && state.ui.builderDraft) {
+      state.ui.builderDraft.look = { ...cleanLook(state.ui.builderDraft.look), [el.dataset.lookSwitch]: el.checked };
+      Store.save();
       return;
     }
 
-    if (el.dataset.branchOpt !== undefined && state.ui.builderDraft) {
-      const blk = state.ui.builderDraft.blocks[Number(el.dataset.blockIdx)];
-      if (blk) {
-        blk.branches = blk.branches || {};
-        if (el.value) blk.branches[el.dataset.branchOpt] = el.value;
-        else delete blk.branches[el.dataset.branchOpt];
-        Store.save();
-      }
+    if (el.dataset.action === 'player-toggle-check') {
+      const trn = Development.playingTraining(state);
+      if (!trn) return;
+      inPlayer(state, () => {
+        const rec = previewing(state) ? playerRec(state, trn) : Store.ensureProgress(state.activeEmployeeId, trn.id);
+        if (el.checked) rec.checkedBlocks[el.dataset.key] = true;
+        else delete rec.checkedBlocks[el.dataset.key];
+        if (!previewing(state)) {
+          Store.save();
+          scheduleDraftSave(state, trn.id);
+        }
+        render();
+      });
+      return;
+    }
+
+    if (el.dataset.pathBlock && state.ui.builderDraft) {
+      const blk = state.ui.builderDraft.blocks.find(b => b.id === el.dataset.pathBlock);
+      if (!blk) return;
+      const key = el.dataset.pathKey;
+      const place = key === 'next' ? blk : (blk.branches = blk.branches || {});
+      if (el.value) place[key] = el.value;
+      else delete place[key];
+      Store.save();
+      render();
+      appEl.querySelector(`[data-path-block="${blk.id}"][data-path-key="${key}"]`)?.closest('.path-row').querySelector('button')?.focus({ preventScroll: true });
+      return;
+    }
+
+    if ((el.dataset.placeBlock || el.dataset.action === 'builder-add-inside') && state.ui.builderDraft) {
+      const draft = state.ui.builderDraft;
+      let blk = draft.blocks.find(b => b.id === el.dataset.placeBlock);
+      if (!blk) {
+        if (!el.value) return;
+        blk = Development.createDefaultBlock(el.value);
+        blk.within = { choice: el.dataset.id, option: Number(el.dataset.option) };
+        draft.blocks.push(blk);
+      } else if (el.value) {
+        const [choice, option] = el.value.split(':');
+        blk.within = { choice, option: Number(option) };
+      } else delete blk.within;
+      draft.blocks = arrange(draft.blocks);
+      Store.save();
+      render();
+      const card = document.getElementById(`block-${blk.id}`);
+      card?.scrollIntoView({ block: 'nearest' });
+      card?.querySelector('[data-block-field=title]')?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (el.dataset.action === 'change-access-role') {
+      joiningAction('change-access-role', el, joiningTools(state));
       return;
     }
 
@@ -2424,45 +2759,32 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     if (el.dataset.action === 'toggle-notif-pref') {
       if (state.cloudMode && !isOrgAdmin(state)) {
         el.checked = !el.checked;
-        showToast('Only workspace owners and admins can change notification preferences.');
+        showToast(tr('Only workspace owners and admins can change notification preferences.'));
         return;
       }
       state.notifPrefs[el.dataset.key] = el.checked;
       Store.save();
       if (state.cloudMode) {
         saveOrgSettings(state, { kpiConfig: state.kpiConfig, notifPrefs: state.notifPrefs })
-          .then(() => showToast('Notification preference updated.'))
+          .then(() => showToast(tr('Notification preference updated.')))
           .catch(err => {
             state.notifPrefs[el.dataset.key] = !el.checked;
             el.checked = !el.checked;
             showToast(describeCloudError(err));
           });
       } else {
-        showToast('Notification preference updated.');
+        showToast(tr('Notification preference updated.'));
       }
       return;
     }
 
     if (el.dataset.action === 'change-language') {
-      if (state.cloudMode && !isOrgAdmin(state)) {
+      const unsaved = state.ui.builderDraft || uploadsRunning();
+      if (unsaved && !confirm(tr('Changing the language reloads the page. Unsaved training changes will be lost. Continue?'))) {
         render();
-        showToast('Only workspace owners and admins can change the workspace language.');
         return;
       }
-      const previous = state.organization.language;
-      state.organization.language = el.value;
-      Store.save();
-      if (state.cloudMode) {
-        updateOrganization(state, { language: el.value })
-          .then(() => showToast('Display language saved.'))
-          .catch(err => {
-            state.organization.language = previous;
-            render();
-            showToast(describeCloudError(err));
-          });
-      } else {
-        showToast('Display language preference saved (demo).');
-      }
+      setLanguage(el.value);
     }
   });
 
@@ -2475,12 +2797,17 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
     const fd = new FormData(f);
     const val = k => String(fd.get(k) || '').trim();
 
+    if (f.id === 'join-request-form' || f.id === 'join-workspace-form') {
+      joiningForm(f, joiningTools(state));
+      return;
+    }
+
     if (f.id === 'modal-add-person-form') {
       const name = val('name');
       if (!name) return;
       if (state.cloudMode) {
         if (!isOrgAdmin(state)) {
-          showToast('Only workspace owners and admins can add employees.');
+          showToast(tr('Only workspace owners and admins can add employees.'));
           return;
         }
         const input = {
@@ -2502,8 +2829,8 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             text: res.activity.text,
             date: res.activity.date
           });
-          state.modal = null;
-          return `${name} added to Members & Growth.`;
+          state.modal = { type: 'access', id: res.employee.id }; // next: invite the real person
+          return tr('{0} added to Members & Growth.', name);
         });
         return;
       }
@@ -2527,14 +2854,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.growthRecords[newId] = {
         skills: [{ name: 'Core Onboarding', level: 20 }],
-        goals: [{ id: Store.uid('g'), title: 'Complete Workplace Orientation', status: 'In Progress', due: Store.shiftDate(7) }],
+        goals: [{ id: Store.uid('g'), title: tr('Complete Workplace Orientation'), status: 'In Progress', due: Store.shiftDate(7) }],
         milestones: ['Joined Organization'],
         feedback: [],
         adminCompensationNote: 'New hire initial record (Admin-only)'
       };
       state.modal = null;
       Store.save();
-      showToast(`${name} added to Members & Growth.`);
+      showToast(tr('{0} added to Members & Growth.', name));
       return;
     }
 
@@ -2552,6 +2879,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         skillName: category,
         department: val('department') || 'All Departments',
         durationMin: tpl.durationMin,
+        look: cleanLook(tpl.look),
         dueDate: val('dueDate') || null,
         status: 'published',
         assignedTo: assignees.length ? assignees : state.employees.map(e => e.id),
@@ -2572,7 +2900,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           });
           state.trainings.unshift(newTrn);
           state.modal = null;
-          return `"${newTrn.title}" published & assigned!`;
+          return tr('"{0}" published & assigned!', newTrn.title);
         });
         return;
       }
@@ -2587,7 +2915,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast(`"${newTrn.title}" published & assigned!`);
+      showToast(tr('"{0}" published & assigned!', newTrn.title));
       return;
     }
 
@@ -2615,7 +2943,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           await saveGrowth(state, empId, rec);
           await safeLog(state, { empId, type: 'goal', text: `Assigned development goal “${title}”` });
           state.modal = null;
-          return 'Development goal added.';
+          return tr('Development goal added.');
         });
         return;
       }
@@ -2624,7 +2952,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       Store.addActivity({ empId, type: 'goal', text: `Assigned development goal “${title}”` });
       state.modal = null;
       Store.save();
-      showToast('Development goal added.');
+      showToast(tr('Development goal added.'));
       return;
     }
 
@@ -2649,7 +2977,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             recipientEmployeeId: empId
           });
           state.modal = null;
-          return 'Evaluation feedback saved and shared with the employee.';
+          return tr('Evaluation feedback saved and shared with the employee.');
         });
         return;
       }
@@ -2669,7 +2997,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast('Evaluation feedback saved and shared with the employee.');
+      showToast(tr('Evaluation feedback saved and shared with the employee.'));
       return;
     }
 
@@ -2684,7 +3012,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           state.channels.push(ch);
           state.ui.selectedChannelId = ch.id;
           state.modal = null;
-          return 'Conversation created.';
+          return tr('Conversation created.');
         });
         return;
       }
@@ -2702,7 +3030,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       state.ui.selectedChannelId = chId;
       state.modal = null;
       Store.save();
-      showToast('Conversation created.');
+      showToast(tr('Conversation created.'));
       return;
     }
 
@@ -2729,7 +3057,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         channelId: val('channelId'),
         senderName: sender.name,
         senderRole: isEmp ? sender.roleLevel : 'Admin',
-        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }),
+        time: new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hour12: false }),
         text,
         attachment: state.ui.chatDraftAttachment || null,
         replyTo
@@ -2764,7 +3092,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             audience: 'all'
           });
           state.modal = null;
-          return 'Announcement published to Space!';
+          return tr('Announcement published to Space!');
         });
         return;
       }
@@ -2790,7 +3118,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast('Announcement published to Space!');
+      showToast(tr('Announcement published to Space!'));
       return;
     }
 
@@ -2806,7 +3134,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           });
           state.spaceDocs.unshift(doc);
           state.modal = null;
-          return 'Resource added to Space.';
+          return tr('Resource added to Space.');
         });
         return;
       }
@@ -2821,7 +3149,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast('Resource added to Space.');
+      showToast(tr('Resource added to Space.'));
       return;
     }
 
@@ -2837,7 +3165,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           });
           state.spaceNotes.unshift(note);
           state.modal = null;
-          return 'Note posted to Space board.';
+          return tr('Note posted to Space board.');
         });
         return;
       }
@@ -2851,7 +3179,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast('Note posted to Space board.');
+      showToast(tr('Note posted to Space board.'));
       return;
     }
 
@@ -2865,14 +3193,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           state.departments = [...(state.departments || []), dept];
           state.organization.departments = [...(state.organization.departments || []), dept.name];
           state.modal = null;
-          return `Department "${dept.name}" created.`;
+          return tr('Department "{0}" created.', dept.name);
         });
         return;
       }
       if (!state.organization.departments.includes(name)) state.organization.departments.push(name);
       state.modal = null;
       Store.save();
-      showToast(`Department "${name}" created.`);
+      showToast(tr('Department "{0}" created.', name));
       return;
     }
 
@@ -2888,7 +3216,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             if (emp) emp.department = change.department;
           });
           state.modal = null;
-          return 'Department members updated.';
+          return tr('Department members updated.');
         });
         return;
       }
@@ -2899,7 +3227,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast('Department members updated.');
+      showToast(tr('Department members updated.'));
       return;
     }
 
@@ -2922,7 +3250,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             state.groups = [...(state.groups || []), created];
           }
           state.modal = null;
-          return groupId ? 'Group updated.' : `Group "${input.name}" created.`;
+          return groupId ? tr('Group updated.') : tr('Group "{0}" created.', input.name);
         });
         return;
       }
@@ -2935,7 +3263,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       }
       state.modal = null;
       Store.save();
-      showToast(groupId ? 'Group updated.' : `Group "${input.name}" created.`);
+      showToast(groupId ? tr('Group updated.') : tr('Group "{0}" created.', input.name));
       return;
     }
 
@@ -2963,7 +3291,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
             state.projects = [...(state.projects || []), created];
           }
           state.modal = null;
-          return projectId ? 'Project updated.' : `Project "${input.name}" created.`;
+          return projectId ? tr('Project updated.') : tr('Project "{0}" created.', input.name);
         });
         return;
       }
@@ -2976,7 +3304,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       }
       state.modal = null;
       Store.save();
-      showToast(projectId ? 'Project updated.' : `Project "${input.name}" created.`);
+      showToast(projectId ? tr('Project updated.') : tr('Project "{0}" created.', input.name));
       return;
     }
 
@@ -2990,14 +3318,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           const folder = await createSpaceFolder(state, { spaceId, name, parentId });
           state.spaceFolders = [...(state.spaceFolders || []), folder];
           state.modal = null;
-          return `Folder "${folder.name}" created.`;
+          return tr('Folder "{0}" created.', folder.name);
         });
         return;
       }
       state.spaceFolders = [...(state.spaceFolders || []), { id: Store.uid('fld'), spaceId, name, parentId }];
       state.modal = null;
       Store.save();
-      showToast(`Folder "${name}" created.`);
+      showToast(tr('Folder "{0}" created.', name));
       return;
     }
 
@@ -3015,7 +3343,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           state.spaces.push(sp);
           state.ui.selectedSpaceId = sp.id;
           state.modal = null;
-          return 'Space created.';
+          return tr('Space created.');
         });
         return;
       }
@@ -3029,7 +3357,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       });
       state.modal = null;
       Store.save();
-      showToast('Space created.');
+      showToast(tr('Space created.'));
       return;
     }
 
@@ -3059,13 +3387,13 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           await safeNotify(state, {
             category: 'Schedule',
             title: `New Event: ${evt.title}`,
-            detail: `${Store.formatShortDate(evt.date)} at ${evt.start} (${evt.location}).`,
+            detail: `${Store.formatShortDate(evt.date, 'en-US')} at ${evt.start} (${evt.location}).`,
             route: 'calendar',
             targetId: evt.id,
             audience: 'all'
           });
           state.modal = null;
-          return 'Event added to Calendar & participants notified!';
+          return tr('Event added to Calendar & participants notified!');
         });
         return;
       }
@@ -3074,21 +3402,21 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       Store.addNotification({
         category: 'Schedule',
         title: `New Event: ${evt.title}`,
-        detail: `${Store.formatShortDate(evt.date)} at ${evt.start} (${evt.location}).`,
+        detail: `${Store.formatShortDate(evt.date, 'en-US')} at ${evt.start} (${evt.location}).`,
         route: 'calendar',
         targetId: evt.id,
         audience: 'all'
       });
       state.modal = null;
       Store.save();
-      showToast('Event added to Calendar & participants notified!');
+      showToast(tr('Event added to Calendar & participants notified!'));
       return;
     }
 
     if (f.id === 'modal-create-task-form') {
       const assigneeId = val('assigneeId');
       if (!assigneeId) {
-        showToast('Add a member in Members before assigning tasks.');
+        showToast(tr('Add a member in Members before assigning tasks.'));
         return;
       }
       const emp = Store.getEmployee(assigneeId);
@@ -3108,14 +3436,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           await safeNotify(state, {
             category: 'Tasks',
             title: `Task Assigned: ${tsk.title}`,
-            detail: `Assigned to ${emp ? emp.name : 'employee'} · Due ${Store.formatShortDate(tsk.deadline)}.`,
+            detail: `Assigned to ${emp ? emp.name : 'employee'} · Due ${Store.formatShortDate(tsk.deadline, 'en-US')}.`,
             route: 'workload',
             targetId: tsk.id,
             audience: 'employee',
             recipientEmployeeId: assigneeId
           });
           state.modal = null;
-          return `Task assigned to ${emp ? emp.name : 'employee'}!`;
+          return tr('Task assigned to {0}!', emp ? emp.name : tr('employee'));
         });
         return;
       }
@@ -3136,14 +3464,14 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       Store.addNotification({
         category: 'Tasks',
         title: `Task Assigned: ${tsk.title}`,
-        detail: `Assigned to ${emp ? emp.name : 'employee'} · Due ${Store.formatShortDate(tsk.deadline)}.`,
+        detail: `Assigned to ${emp ? emp.name : 'employee'} · Due ${Store.formatShortDate(tsk.deadline, 'en-US')}.`,
         route: 'workload',
         targetId: tsk.id,
         audience: 'all'
       });
       state.modal = null;
       Store.save();
-      showToast(`Task assigned to ${emp ? emp.name : 'employee'}!`);
+      showToast(tr('Task assigned to {0}!', emp ? emp.name : tr('employee')));
       return;
     }
 
@@ -3156,19 +3484,19 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       const months = Math.max(1, Math.min(12, Number(val('phaseMonths')) || 3));
       if (state.cloudMode) {
         if (!isOrgAdmin(state)) {
-          showToast('Only workspace owners and admins can change phase length.');
+          showToast(tr('Only workspace owners and admins can change phase length.'));
           return;
         }
         runCloudAction(async () => {
           await saveOrgSettings(state, { kpiConfig: state.kpiConfig, notifPrefs: state.notifPrefs, phaseMonths: months });
           state.organization.phaseMonths = months;
-          return 'Phase length updated.';
+          return tr('Phase length updated.');
         });
         return;
       }
       state.organization.phaseMonths = months;
       Store.save();
-      showToast('Phase length updated (demo).');
+      showToast(tr('Phase length updated (demo).'));
       return;
     }
 
@@ -3181,7 +3509,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
           state.organization.industry = patch.industry;
           state.organization.timezone = patch.timezone;
           if (state.cloud && state.cloud.profile) state.cloud.profile.organizationName = patch.name;
-          return 'Workspace settings updated.';
+          return tr('Workspace settings updated.');
         });
         return;
       }
@@ -3189,7 +3517,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       state.organization.industry = patch.industry;
       state.organization.timezone = patch.timezone;
       Store.save();
-      showToast('Organization settings updated.');
+      showToast(tr('Organization settings updated.'));
       return;
     }
 
@@ -3197,25 +3525,25 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       const d = val('department');
       if (!d) return;
       if (state.organization.departments.includes(d)) {
-        showToast('That department already exists.');
+        showToast(tr('That department already exists.'));
         return;
       }
       if (state.cloudMode) {
         if (!isOrgAdmin(state)) {
-          showToast('Only workspace owners and admins can add departments.');
+          showToast(tr('Only workspace owners and admins can add departments.'));
           return;
         }
         runCloudAction(async () => {
           const next = [...state.organization.departments, d];
           await updateOrganization(state, { departments: next });
           state.organization.departments = next;
-          return `Department "${d}" added.`;
+          return tr('Department "{0}" added.', d);
         });
         return;
       }
       state.organization.departments.push(d);
       Store.save();
-      showToast(`Department "${d}" added.`);
+      showToast(tr('Department "{0}" added.', d));
       return;
     }
 
@@ -3223,25 +3551,25 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
       const t = val('team');
       if (!t) return;
       if (state.organization.teams.includes(t)) {
-        showToast('That team already exists.');
+        showToast(tr('That team already exists.'));
         return;
       }
       if (state.cloudMode) {
         if (!isOrgAdmin(state)) {
-          showToast('Only workspace owners and admins can add teams.');
+          showToast(tr('Only workspace owners and admins can add teams.'));
           return;
         }
         runCloudAction(async () => {
           const next = [...state.organization.teams, t];
           await updateOrganization(state, { teams: next });
           state.organization.teams = next;
-          return `Team "${t}" added.`;
+          return tr('Team "{0}" added.', t);
         });
         return;
       }
       state.organization.teams.push(t);
       Store.save();
-      showToast(`Team "${t}" added.`);
+      showToast(tr('Team "{0}" added.', t));
     }
   });
 
@@ -3265,7 +3593,15 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         return;
       }
     }
-    if (state.route === 'training' && state.ui.trainingMode === 'player' && !state.modal && !state.mobileMoreOpen) {
+    if (e.key === 'Enter' && e.target?.dataset?.exerciseText) {
+      e.preventDefault();
+      const { exerciseText: block, key } = e.target.dataset;
+      inPlayer(state, () => runExercise(state, { block, does: 'check', key }));
+      return;
+    }
+    const typing = e.target?.matches?.('input:not([type=checkbox]), textarea, select');
+    const playing = state.ui.trainingMode === 'player' || (state.ui.trainingMode === 'builder' && state.ui.builderPreview);
+    if (state.route === 'training' && playing && !typing && !state.modal && !state.mobileMoreOpen) {
       if (e.key === 'ArrowRight') { e.preventDefault(); playerNext(state); return; }
       if (e.key === 'ArrowLeft') { e.preventDefault(); playerPrev(state); return; }
     }
@@ -3326,7 +3662,13 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
         const user = firebase.auth && firebase.auth.currentUser;
         if (user) handleAuthenticated(user, { force: true });
         else handleSignedOut();
-      }
+      },
+      onCancelRequest: pending => cancelRequest(firebase.auth.currentUser.uid, pending)
+    });
+    takeInviteLink();
+    // A link opened in this tab while signing in or up.
+    window.addEventListener('hashchange', () => {
+      if (appMode === 'auth' && takeInviteLink()) handleSignedOut();
     });
 
     onAuthChange(user => {
@@ -3340,7 +3682,7 @@ import { hydrateMedia, refreshUploader, resetMedia, uploadMedia, uploadsRunning 
 
     // Show a neutral loading screen until Firebase Auth reports the persisted session.
     appMode = 'auth';
-    AuthUI.showLoading('Checking your workspace...');
+    AuthUI.showLoading(tr('Checking your workspace...'));
   }
 
   boot();

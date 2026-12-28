@@ -100,7 +100,9 @@ Consequences are listed in §10 (trade-offs).
 | Events | read/write | read | delete |
 | Tasks | read/write | read own; update only `status`, `completedAt`, `updatedAt` | delete |
 | Notifications | read all; create targeted/all | read `visibleTo == 'all'` or targeted to their employee id; create denied; own read markers | — |
-| Invites | — | — | read only (reserved); writes denied |
+| Invites (`invites/{code}`) | — | get one by its code (public; holds the workspace name, role and the invited name) | list, create, delete; never updated |
+| Join requests (`joinRequests/{uid}`) | — | create with a valid team code, read and delete own | read, accept, delete |
+| `inviteCodes/{code}` | — | get one by its code; never listed | created and deleted only together with the invitation |
 | `users/{uid}` | — | self get/create/update. Create requires every registration field, the caller's own email and a username reservation; update excludes `email` and `accountType` | — |
 | `usernames/{name}` | — | get one name (public, holds no personal data); create/delete only together with a matching change to one's own profile; never listed or updated | — |
 
@@ -133,7 +135,9 @@ organizations/{orgId}                        { name, industry, timezone, languag
   tasks/{taskId}                             { title, description, assigneeId, team, priority, status, deadline, completedAt }
   notifications/{notificationId}             { category, title, detail, route, targetId, visibleTo, recipientEmployeeId?, createdAt, createdBy }
     reads/{uid}                              { readAt } per-user marker (self-only)
-  invites/{inviteId}                         reserved (owner/admin read only)
+  invites/{code}                             { kind: 'person'|'team', orgName, role, employeeId, name, createdBy, createdAt, expiresAt }
+  joinRequests/{uid}                         { uid, email, displayName, code, createdAt }
+inviteCodes/{code}                           { orgId } which organization a typed code belongs to
 ```
 
 ### Conventions
@@ -157,19 +161,24 @@ Default deny. Key helpers:
 * `isOrgCreator(orgId)` — `organizations/{orgId}.createdBy == auth.uid` (lets the creator read the org before the first membership exists).
 * `canSeeSpaceData` / `canAccessSpace`, `canAccessChannel`.
 * `trainingIsAssigned`, `gradingMatches`, `validProgressShape`, `validDraftProgress`, `validCompletion`.
-* `canCreateMember` (bootstrap | staff | invited claim), `canUpdateMember`, `canDeleteMember`.
+* `canCreateMember` (bootstrap | staff | code | invited claim), `canUpdateMember`, `canDeleteMember`.
 
 ### Membership write guards
 
 | Path | Who | Rules summary |
 | --- | --- | --- |
 | create (bootstrap) | org creator for self | role `owner`, `getAfter(organizations/{orgId}).createdBy == uid`, doc `createdBy == uid`, status active |
-| create (staff) | owner / admin | owner may add any role; admin only `manager`/`employee`; target uid ≠ caller |
+| create (staff) | owner / admin | only for someone with a join request, with the same email; owner may add any role; admin only `manager`/`employee`; target uid ≠ caller |
+| create (code) | holder of a personal code, for self | role and `employeeId` exactly as in the unexpired invitation, email from the login; the code is deleted and the employee record linked in the same write |
 | create (claim) | verified invitee for self | `email_verified`, role ∈ `manager|employee`, `employeeId` exists, employee `authUid == uid`, employee `email == member.email == token.email`, employee `invitedRole == role`, employee `inviteStatus == 'pending'` |
 | update | owner / admin | owner edits anyone else; admin only `manager`/`employee` (and cannot grant admin/owner); **never self**; `uid`/`email` immutable |
 | delete | owner / admin | owner deletes anyone else; admin only `manager`/`employee`; never self |
 
-### Invitation flow (replaces `provisionEmployeeAccount`)
+### Joining with a code
+
+This is what the app uses. The steps for people are in [Accounts and profiles](07-accounts-and-profiles.md#joining-a-workspace); the code is in `js/cloud/joining.ts`. A person must not be a member already, and nobody can be added without having used a code.
+
+### Invitation by verified email (rules only; the app has no screen for it)
 
 1. Owner/admin creates `employees/{employeeId}` with at least `name`, `title`, `department`, `team`, `roleLevel`, `email`, `status` (`Invited`), `invitedRole` (`manager` or `employee`), `inviteStatus: 'pending'`, and optionally `orgName` (so the invitee can display the org before membership). `authUid` must be absent/null.
 2. The invitee signs up (email/password or Google) and verifies their email. With email/password, send the verification email and call `user.getIdToken(true)` (or reload) after verification so the `email_verified` claim is present.
@@ -322,7 +331,7 @@ Demo accounts for `org_northline` (the shared password is `WORKSEMBLE_DEMO_PASSW
    * Notifications and activity entries are **client-authored**: the employer client writes assignment/completion notifications and activity alongside the action; employees self-log training/task/goal activity.
    * Publishing a training, assigning a task or completing a task cannot notify someone who is offline until a client writes it. The employer client should reconcile/emit notifications for completed items when it loads (e.g. task `status == 'done'` without a completion notification).
 2. **Training completion → Growth cascade is not automatic.** Growth is employer-written (`allow create, update: if isEmployer`). In Spark mode the employer client applies the cascade (raise the training's skill to at least 80, complete linked goals, add the milestone, write activity) when it sees a first-time completion (for example during employer boot/sync or from the Training/Growth screens). The function version of this cascade remains available after a Blaze upgrade.
-3. **No email or admin account provisioning.** No temporary passwords are generated; new hires join through the verified-email invitation flow in §5. Firebase Auth's own verification/reset emails are used (default templates; no custom SMTP).
+3. **No email or admin account provisioning.** No temporary passwords are generated; new hires join with an invitation code (§5), which the owner or admin sends themselves. Firebase Auth's own verification/reset emails are used (default templates; no custom SMTP).
 4. **No Auth account disabling on removal.** Removing a membership immediately cuts all Firestore access (membership doc is the source of truth), but the Auth account itself stays active. Deleting the membership is sufficient; a disabled membership doc also works.
 5. **No Cloud Storage.** Uploads (training media, avatars) are unavailable on Spark (no bucket). Trainings can reference external HTTPS media URLs in blocks; `storage.rules` is ready for a Blaze upgrade.
 6. **No daily reminders** (scheduler is Blaze-only).

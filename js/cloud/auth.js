@@ -12,6 +12,7 @@ import {
   onAuthStateChanged
 } from 'firebase/auth';
 import { requireFirebase } from './firebase.js';
+import { tr } from '../i18n/i18n.ts';
 
 function auth() {
   return requireFirebase().auth;
@@ -65,32 +66,32 @@ export function friendlyAuthError(err) {
   switch (code) {
     case 'auth/invalid-email':
     case 'auth/missing-email':
-      return 'Enter a valid email address.';
+      return tr('Enter a valid email address.');
     case 'auth/invalid-credential':
     case 'auth/invalid-login-credentials':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Incorrect email or password. Please try again.';
+      return tr('Incorrect email or password. Please try again.');
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
+      return tr('An account with this email already exists. Try signing in instead.');
     case 'auth/weak-password':
-      return 'Choose a stronger password (at least 8 characters).';
+      return tr('Choose a stronger password (at least 8 characters).');
     case 'auth/missing-password':
-      return 'Enter your password.';
+      return tr('Enter your password.');
     case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a few minutes and try again.';
+      return tr('Too many attempts. Please wait a few minutes and try again.');
     case 'auth/network-request-failed':
-      return 'Network error. Check your connection and try again.';
+      return tr('Network error. Check your connection and try again.');
     case 'auth/operation-not-allowed':
-      return 'Email/password sign-in is not enabled for this Firebase project.';
+      return tr('Email/password sign-in is not enabled for this Firebase project.');
     case 'auth/user-disabled':
-      return 'This account has been disabled.';
+      return tr('This account has been disabled.');
     case 'unavailable':
-      return 'Cannot reach the server right now. Check your connection and try again.';
+      return tr('Cannot reach the server right now. Check your connection and try again.');
     default:
       if (code === 'permission-denied' || code === 'firestore/permission-denied') {
-        return 'The database refused this request. The latest Firestore security rules may not be deployed yet.';
+        return tr('The database refused this request. The latest Firestore security rules may not be deployed yet.');
       }
-      return (err && err.message) ? String(err.message) : 'Something went wrong. Please try again.';
+      return (err && err.message) ? String(err.message) : tr('Something went wrong. Please try again.');
   }
 }

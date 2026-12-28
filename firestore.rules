@@ -11,7 +11,10 @@ rules_version = '2';
 //  - Owners/admins manage members with escalation guards: nobody changes their own
 //    role/status, admins cannot touch owners/admins, and the acting owner always
 //    remains an owner (self-demotion is impossible).
-//  - Employees join an existing organization through a verified-email invitation:
+//  - People join an existing organization with a code (see "Joining with a code" below):
+//    a personal one-time code takes over one employee record; the team code only lets
+//    someone ask, and an owner/admin accepts. Nobody can be added without having asked.
+//  - A verified-email invitation also works:
 //    an employer creates the employee record with invitedRole/inviteStatus 'pending';
 //    the invitee (email_verified == true) links authUid and creates their own membership.
 //  - Quiz answer keys and grading data live in employer-only subcollections. Rules
@@ -188,6 +191,7 @@ service cloud.firestore {
       return (!('username' in d) || (d.username is string && d.username.size() >= 2 && d.username.size() <= 60))
         && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 120))
         && (!('photoURL' in d) || validPhoto(d.photoURL))
+        && (!('pendingJoin' in d) || d.pendingJoin == null || (d.pendingJoin is map && d.pendingJoin.keys().hasOnly(['orgId', 'orgName'])))
         && (!('accountType' in d) || d.accountType in ['individual', 'organization'])
         && (!('field' in d) || (d.field is string && d.field.size() <= 100))
         && (!('teamSize' in d) || (d.teamSize is string && d.teamSize.size() <= 40))
@@ -264,16 +268,44 @@ service cloud.firestore {
     // must have no quizzes, checklists or acknowledgments.
     function gradingMatches(orgId, trainingId, submitted) {
       return exists(gradingRef(orgId, trainingId))
-        ? (
-            submitted.quizDraft == get(gradingRef(orgId, trainingId)).data.get('answers', {})
+        ? ('parts' in get(gradingRef(orgId, trainingId)).data
+            ? partsMatch(get(gradingRef(orgId, trainingId)).data.parts, submitted)
+            : !('parts' in submitted)
+            && submitted.quizDraft == get(gradingRef(orgId, trainingId)).data.get('answers', {})
             && submitted.checkedBlocks == get(gradingRef(orgId, trainingId)).data.get('checks', {})
           )
-        : (submitted.quizDraft.size() == 0 && submitted.checkedBlocks.size() == 0);
+        : (!('parts' in submitted) && submitted.quizDraft.size() == 0 && submitted.checkedBlocks.size() == 0);
+    }
+
+    // Trainings with paths are graded in up to 12 parts. Each part lists every valid way
+    // through it, and the answers are sent only in this form (see js/modules/paths.ts).
+    function partsMatch(parts, submitted) {
+      return submitted.quizDraft.size() == 0
+        && submitted.checkedBlocks.size() == 0
+        && submitted.get('parts', null) is list
+        && submitted.parts.size() == parts.size()
+        && parts.size() <= 12
+        && partMatches(parts, submitted.parts, 0)
+        && partMatches(parts, submitted.parts, 1)
+        && partMatches(parts, submitted.parts, 2)
+        && partMatches(parts, submitted.parts, 3)
+        && partMatches(parts, submitted.parts, 4)
+        && partMatches(parts, submitted.parts, 5)
+        && partMatches(parts, submitted.parts, 6)
+        && partMatches(parts, submitted.parts, 7)
+        && partMatches(parts, submitted.parts, 8)
+        && partMatches(parts, submitted.parts, 9)
+        && partMatches(parts, submitted.parts, 10)
+        && partMatches(parts, submitted.parts, 11);
+    }
+
+    function partMatches(parts, submitted, i) {
+      return i >= parts.size() || submitted[i] in parts[i].ways;
     }
 
     function validProgressShape() {
       return request.resource.data.keys().hasAll(['completed', 'score', 'completedAt', 'checkedBlocks', 'quizDraft', 'startedAt'])
-        && request.resource.data.keys().hasOnly(['completed', 'score', 'completedAt', 'completedAtTs', 'checkedBlocks', 'quizDraft', 'startedAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['completed', 'score', 'completedAt', 'completedAtTs', 'checkedBlocks', 'quizDraft', 'parts', 'startedAt', 'updatedAt'])
         && request.resource.data.checkedBlocks is map
         && request.resource.data.quizDraft is map
         && request.resource.data.startedAt is string;
@@ -282,7 +314,8 @@ service cloud.firestore {
     function validDraftProgress() {
       return request.resource.data.completed == false
         && request.resource.data.score == null
-        && request.resource.data.completedAt == null;
+        && request.resource.data.completedAt == null
+        && !('parts' in request.resource.data);
     }
 
     function validCompletion(orgId, trainingId) {
@@ -294,6 +327,51 @@ service cloud.firestore {
         && gradingMatches(orgId, trainingId, request.resource.data);
     }
 
+    /* --- Joining with a code -------------------------------------------- */
+
+    function inviteRef(orgId, code) {
+      return /databases/$(database)/documents/organizations/$(orgId)/invites/$(code);
+    }
+
+    function joinRequestRef(orgId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgId)/joinRequests/$(uid);
+    }
+
+    function validInvite(orgId, code) {
+      let d = request.resource.data;
+      return code.matches('^[A-Z2-9]{12}$')
+        && d.keys().hasOnly(['kind', 'orgName', 'role', 'employeeId', 'name', 'createdBy', 'createdAt', 'expiresAt'])
+        && d.orgName == get(orgRef(orgId)).data.name
+        && d.name is string && d.name.size() <= 120
+        && d.createdBy == request.auth.uid
+        && d.createdAt == request.time
+        && d.expiresAt is timestamp
+        && d.expiresAt > request.time
+        && d.expiresAt < request.time + duration.value(31, 'd')
+        && ((d.kind == 'team' && d.role == 'employee' && d.employeeId == null)
+            || (d.kind == 'person' && d.role in ['manager', 'employee']
+                && get(employeeRef(orgId, d.employeeId)).data.get('authUid', null) == null));
+    }
+
+    // The code was used by this very write: its owner is becoming the member it was made for.
+    function usesInvite(orgId, code) {
+      return getAfter(memberRef(orgId)).data.get('inviteCode', null) == code;
+    }
+
+    // Takes over the employee record that a personal code was made for.
+    function claimsEmployeeRecord(orgId, employeeId) {
+      return signedIn()
+        && !exists(memberRef(orgId))
+        && existsAfter(memberRef(orgId))
+        && getAfter(memberRef(orgId)).data.get('inviteCode', null) is string
+        && getAfter(memberRef(orgId)).data.employeeId == employeeId
+        && resource.data.get('authUid', null) == null
+        && request.resource.data.authUid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'Active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid', 'email', 'status', 'updatedAt']);
+    }
+
     /* --- Member management (Spark mode) -------------------------------- */
 
     function canCreateMember(orgId, uid) {
@@ -301,7 +379,7 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'role', 'employeeId', 'status', 'createdAt', 'updatedAt', 'createdBy'
         ])
         && request.resource.data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'role', 'employeeId', 'status', 'createdAt', 'updatedAt', 'createdBy'
+          'uid', 'email', 'displayName', 'role', 'employeeId', 'status', 'createdAt', 'updatedAt', 'createdBy', 'inviteCode'
         ])
         && request.resource.data.uid == uid
         && request.resource.data.status == 'active'
@@ -314,9 +392,23 @@ service cloud.firestore {
         && request.resource.data.role == 'owner'
         && getAfter(orgRef(orgId)).data.createdBy == request.auth.uid;
 
-      // Owners and admins add members directly (admin may only add manager/employee).
+      // Owners and admins accept people who asked to join (admin may only add manager/employee).
       let staff = (isOwner(orgId) || (isAdmin(orgId) && request.resource.data.role in ['manager', 'employee']))
-        && uid != request.auth.uid;
+        && uid != request.auth.uid
+        && exists(joinRequestRef(orgId, uid))
+        && get(joinRequestRef(orgId, uid)).data.email == request.resource.data.email;
+
+      // Someone with a personal code becomes the employee it was made for. The code is used up.
+      let code = isSelf(uid)
+        && request.resource.data.get('inviteCode', null) is string
+        && request.resource.data.email == request.auth.token.email
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.kind == 'person'
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.expiresAt > request.time
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.role == request.resource.data.role
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.employeeId == request.resource.data.employeeId
+        && !existsAfter(inviteRef(orgId, request.resource.data.inviteCode))
+        && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('authUid', null) == null
+        && getAfter(employeeRef(orgId, request.resource.data.employeeId)).data.authUid == uid;
 
       // A verified invitee claims their pending employee record.
       let claim = isSelf(uid)
@@ -330,7 +422,7 @@ service cloud.firestore {
         && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('invitedRole', null) == request.resource.data.role
         && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('inviteStatus', null) == 'pending';
 
-      return base && (bootstrap || staff || claim);
+      return base && (bootstrap || staff || code || claim);
     }
 
     // Sign-up writes the organization, owner membership and owner directory record in one
@@ -381,7 +473,7 @@ service cloud.firestore {
       allow create: if isSelf(uid)
         && request.resource.data.keys().hasOnly([
              'email', 'username', 'usernameLower', 'displayName', 'photoURL', 'accountType', 'field',
-             'teamSize', 'roleTitle', 'organizationName', 'memberships', 'createdAt', 'updatedAt',
+             'teamSize', 'roleTitle', 'organizationName', 'memberships', 'pendingJoin', 'createdAt', 'updatedAt',
              'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
              'professionalTitle', 'professionalField', 'skills', 'certifications',
              'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
@@ -399,7 +491,7 @@ service cloud.firestore {
       allow update: if isSelf(uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
              'username', 'usernameLower', 'displayName', 'photoURL', 'field', 'teamSize', 'roleTitle',
-             'organizationName', 'memberships', 'updatedAt',
+             'organizationName', 'memberships', 'pendingJoin', 'updatedAt',
              'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
              'professionalTitle', 'professionalField', 'skills', 'certifications',
              'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
@@ -492,7 +584,8 @@ service cloud.firestore {
 
         allow create: if (isAdmin(orgId) || isFoundingOwnerRecord(orgId, employeeId))
           && request.resource.data.keys().hasAll(['name', 'title', 'department', 'team', 'roleLevel', 'status', 'email'])
-          && request.resource.data.get('authUid', null) == null
+          && (request.resource.data.get('authUid', null) == null
+              || getAfter(/databases/$(database)/documents/organizations/$(orgId)/members/$(request.resource.data.authUid)).data.employeeId == employeeId)
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && request.resource.data.name.size() <= 120
@@ -517,6 +610,7 @@ service cloud.firestore {
               && (!('photoURL' in request.resource.data) || (validPhoto(request.resource.data.photoURL) && !request.resource.data.photoURL.matches('^https:.*')))
               && (!('skills' in request.resource.data) || (request.resource.data.skills is list && request.resource.data.skills.size() <= 100))
               && (!('certifications' in request.resource.data) || (request.resource.data.certifications is list && request.resource.data.certifications.size() <= 100)))
+          || claimsEmployeeRecord(orgId, employeeId)
           // A verified invitee links their own Auth account to the pending employee record.
           || (hasVerifiedEmail()
               && resource.data.get('authUid', null) == null
@@ -958,11 +1052,48 @@ service cloud.firestore {
         }
       }
 
-      /* --- Invitations (reserved; employer read only) ---------------------- */
-      match /invites/{inviteId} {
-        allow read: if isAdmin(orgId);
-        allow write: if false;
+      /* --- Invitation codes. Knowing the code is the permission to read it --- */
+      match /invites/{code} {
+        allow get: if true;
+        allow list: if isAdmin(orgId);
+        allow create: if isAdmin(orgId) && validInvite(orgId, code);
+        allow update: if false;
+        allow delete: if isAdmin(orgId) || (signedIn() && usesInvite(orgId, code));
       }
+
+      /* --- People who used the team code and wait for an owner/admin -------- */
+      match /joinRequests/{uid} {
+        allow get: if isSelf(uid) || isAdmin(orgId);
+        allow list: if isAdmin(orgId);
+        allow create: if isSelf(uid)
+          && request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'code', 'createdAt'])
+          && request.resource.data.uid == uid
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() > 0
+          && request.resource.data.displayName.size() <= 120
+          && request.resource.data.createdAt == request.time
+          && get(inviteRef(orgId, request.resource.data.code)).data.kind == 'team'
+          && get(inviteRef(orgId, request.resource.data.code)).data.expiresAt > request.time
+          && !exists(memberRef(orgId));
+        allow update: if false;
+        allow delete: if isSelf(uid) || isAdmin(orgId);
+      }
+    }
+
+    /* ---------------------------------------------------------------
+       inviteCodes/{code}: which organization a typed code belongs to.
+       Exists exactly as long as the invitation itself.
+       --------------------------------------------------------------- */
+
+    match /inviteCodes/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.resource.data.keys().hasOnly(['orgId'])
+        && isAdmin(request.resource.data.orgId)
+        && existsAfter(inviteRef(request.resource.data.orgId, code));
+      allow update: if false;
+      allow delete: if signedIn() && !existsAfter(inviteRef(resource.data.orgId, code));
     }
 
     /* ---------------------------------------------------------------

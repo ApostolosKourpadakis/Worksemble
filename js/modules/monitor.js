@@ -1,4 +1,6 @@
 /* Worksemble Monitor Module: Business Metrics, Reporting, Notification Center */
+import { tr, trv, trs } from '../i18n/i18n.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.Monitor = (() => {
@@ -27,55 +29,55 @@ window.Worksemble.Monitor = (() => {
 
     // Live snapshot bars (cloud): every bar is a real figure computed from current Firestore data.
     const liveSnapshot = [
-      { label: 'Training', val: avgTrainingRate },
-      { label: 'Tasks', val: taskRate },
-      { label: 'Goals', val: goalRate },
-      { label: 'Active Staff', val: activeStaffRate }
+      { label: tr('Training'), val: avgTrainingRate },
+      { label: tr('Tasks'), val: taskRate },
+      { label: tr('Goals'), val: goalRate },
+      { label: tr('Active Staff'), val: activeStaffRate }
     ];
 
     // Demo weekly trend (only shown in local sample mode)
     const weeklyTrend = [
-      { label: 'Wk 1', val: 48 },
-      { label: 'Wk 2', val: 56 },
-      { label: 'Wk 3', val: 62 },
-      { label: 'Wk 4', val: 71 },
-      { label: 'Wk 5', val: 78 },
-      { label: 'Current', val: Math.max(25, avgTrainingRate) }
+      { label: tr('Wk 1'), val: 48 },
+      { label: tr('Wk 2'), val: 56 },
+      { label: tr('Wk 3'), val: 62 },
+      { label: tr('Wk 4'), val: 71 },
+      { label: tr('Wk 5'), val: 78 },
+      { label: tr('Current'), val: Math.max(25, avgTrainingRate) }
     ];
 
     return `
       ${pageHeader(
-        'Monitor / Business Metrics',
-        'Organizational Performance & KPIs',
-        'Configurable operational indicators across training completion, task execution, and department readiness.',
-        `<button type="button" class="btn secondary" data-route="reporting">${icon('reporting', 15)} Open Reporting</button>`
+        tr('Monitor / Business Metrics'),
+        tr('Organizational Performance & KPIs'),
+        tr('Configurable operational indicators across training completion, task execution, and department readiness.'),
+        `<button type="button" class="btn secondary" data-route="reporting">${icon('reporting', 15)} ${tr('Open Reporting')}</button>`
       )}
 
       ${isCloud ? `
         <div class="callout" style="margin-bottom:16px">
           ${icon('shield', 18)}
           <div>
-            <strong>Live workspace data:</strong> every figure on this page is computed from your current Firestore records (employees, training progress, tasks, and Growth goals). Multi-week history is not stored yet, so the chart shows a live completion snapshot instead of an invented trend.
+            <strong>${tr('Live workspace data:')}</strong> ${tr('every figure on this page is computed from your current Firestore records (employees, training progress, tasks, and Growth goals). Multi-week history is not stored yet, so the chart shows a live completion snapshot instead of an invented trend.')}
           </div>
         </div>
       ` : `
         <div class="callout yellow" style="margin-bottom:16px">
           ${icon('metrics', 18)}
           <div>
-            <strong>Demo Analytics Environment:</strong> Live counts reflect your current interactive workspace changes; multi-week historical bars use fictional baseline demo data.
+            <strong>${tr('Demo Analytics Environment:')}</strong> ${tr('Live counts reflect your current interactive workspace changes; multi-week historical bars use fictional baseline demo data.')}
           </div>
         </div>
       `}
 
       <div class="card compact" style="margin-bottom:16px">
         <div class="row between wrap">
-          <strong style="font-size:13px">Configure Visible KPI Widgets:</strong>
+          <strong style="font-size:13px">${tr('Configure Visible KPI Widgets:')}</strong>
           <div class="filter-pills">
             ${[
-              ['showTrainingRate', 'Training Completion'],
-              ['showTaskRate', 'Task Completion'],
-              ['showActiveStaff', 'Active Members'],
-              ['showUpcomingEvents', 'Scheduled Events']
+              ['showTrainingRate', tr('Training Completion')],
+              ['showTaskRate', tr('Task Completion')],
+              ['showActiveStaff', tr('Active Members')],
+              ['showUpcomingEvents', tr('Scheduled Events')]
             ].map(([key, lbl]) => canConfigureKpis
               ? `<button type="button" class="pill-btn ${cfg[key] ? 'active' : ''}" data-action="toggle-kpi" data-key="${key}">
                   ${cfg[key] ? '✓ ' : ''}${lbl}
@@ -84,26 +86,26 @@ window.Worksemble.Monitor = (() => {
             ).join('')}
           </div>
         </div>
-        ${isCloud && !canConfigureKpis ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">Only workspace owners and admins can change which KPI widgets are shown.</div>' : ''}
+        ${isCloud && !canConfigureKpis ? `<div style="font-size:12px;color:var(--muted);margin-top:8px">${tr('Only workspace owners and admins can change which KPI widgets are shown.')}</div>` : ''}
       </div>
 
       <div class="grid-4" style="margin-bottom:16px">
-        ${cfg.showTrainingRate ? kpiCard('Training Completion Rate', `${avgTrainingRate}%`, 'Across published modules', 'training', 'blue') : ''}
-        ${cfg.showTaskRate ? kpiCard('Task Completion Rate', `${taskRate}%`, `${doneTasks}/${state.tasks.length} tasks done`, 'workload', 'yellow') : ''}
-        ${cfg.showActiveStaff ? kpiCard('Active Workforce', activeStaff, `of ${totalEmployees} in ${state.organization.departments.length} departments`, 'personnel', 'blue') : ''}
-        ${cfg.showUpcomingEvents ? kpiCard('Scheduled Events', state.events.length, 'Meetings, workshops & deadlines', 'events', 'red') : ''}
+        ${cfg.showTrainingRate ? kpiCard(tr('Training Completion Rate'), `${avgTrainingRate}%`, tr('Across published modules'), 'training', 'blue') : ''}
+        ${cfg.showTaskRate ? kpiCard(tr('Task Completion Rate'), `${taskRate}%`, tr('{0}/{1} tasks done', doneTasks, state.tasks.length), 'workload', 'yellow') : ''}
+        ${cfg.showActiveStaff ? kpiCard(tr('Active Workforce'), activeStaff, tr('of {0} in {1} departments', totalEmployees, state.organization.departments.length), 'personnel', 'blue') : ''}
+        ${cfg.showUpcomingEvents ? kpiCard(tr('Scheduled Events'), state.events.length, tr('Meetings, workshops & deadlines'), 'events', 'red') : ''}
       </div>
 
       <div class="split-main">
         <div class="card">
           <div class="card-head">
             <div>
-              <h3>${isCloud ? 'Live Completion Snapshot' : 'Weekly Training Completion Trend'}</h3>
+              <h3>${isCloud ? tr('Live Completion Snapshot') : tr('Weekly Training Completion Trend')}</h3>
               <p>${isCloud
-                ? 'Current completion percentages: assigned trainings, tasks, development goals, and active staff'
-                : 'Percentage of assigned modules completed across the organization'}</p>
+                ? tr('Current completion percentages: assigned trainings, tasks, development goals, and active staff')
+                : tr('Percentage of assigned modules completed across the organization')}</p>
             </div>
-            <span class="badge ${isCloud ? 'success' : 'blue'}">${isCloud ? 'Live Snapshot' : '6-Week View (Demo)'}</span>
+            <span class="badge ${isCloud ? 'success' : 'blue'}">${isCloud ? tr('Live Snapshot') : tr('6-Week View (Demo)')}</span>
           </div>
           <div class="bar-chart">
             ${(isCloud ? liveSnapshot : weeklyTrend).map(w => `
@@ -119,8 +121,8 @@ window.Worksemble.Monitor = (() => {
         <div class="card">
           <div class="card-head">
             <div>
-              <h3>Department Readiness Breakdown</h3>
-              <p>Average training completion by organizational unit</p>
+              <h3>${tr('Department Readiness Breakdown')}</h3>
+              <p>${tr('Average training completion by organizational unit')}</p>
             </div>
           </div>
           ${state.organization.departments.map(dept => {
@@ -160,19 +162,19 @@ window.Worksemble.Monitor = (() => {
     }
     const rangeStart = Store.shiftDate(-(days - 1));
     const inRange = iso => !!iso && iso >= rangeStart;
-    const rangeLabel = range === '7d' ? 'Last 7 Days' : range === 'qtd' ? 'Quarter to Date' : 'Last 30 Days';
+    const rangeLabel = range === '7d' ? tr('Last 7 Days') : range === 'qtd' ? tr('Quarter to Date') : tr('Last 30 Days');
     const emps = state.employees.filter(e => dept === 'all' || e.department === dept);
 
     if (type === 'training') {
       return {
         rangeLabel,
         rangeStart,
-        headers: ['Employee', 'Department', 'Assigned', 'Completed', 'Completed in Range', 'Completion %', 'Status'],
+        headers: [tr('Employee'), tr('Department'), tr('Assigned'), tr('Completed'), tr('Completed in Range'), tr('Completion %'), tr('Status')],
         rows: emps.map(e => {
           const p = Store.getEmployeeTrainingProgress(e.id);
           const map = state.trainingProgress[e.id] || {};
           const recent = Object.values(map).filter(rec => rec && rec.completed && inRange(rec.completedAt)).length;
-          return [e.name, e.department, p.total, p.completed, recent, `${p.pct}%`, p.pct === 100 ? 'Complete' : p.pct >= 50 ? 'On Track' : 'Needs Follow-up'];
+          return [e.name, e.department, p.total, p.completed, recent, `${p.pct}%`, p.pct === 100 ? tr('Complete') : p.pct >= 50 ? tr('On Track') : tr('Needs Follow-up')];
         })
       };
     }
@@ -181,7 +183,7 @@ window.Worksemble.Monitor = (() => {
       return {
         rangeLabel,
         rangeStart,
-        headers: ['Employee', 'Team', 'To Do', 'In Progress', 'Completed', 'Done in Range', 'Total Tasks'],
+        headers: [tr('Employee'), tr('Team'), tr('To Do'), tr('In Progress'), tr('Completed'), tr('Done in Range'), tr('Total Tasks')],
         rows: emps.map(e => {
           const list = state.tasks.filter(t => t.assigneeId === e.id);
           const todo = list.filter(t => t.status === 'todo').length;
@@ -197,7 +199,7 @@ window.Worksemble.Monitor = (() => {
     return {
       rangeLabel,
       rangeStart,
-      headers: ['Employee', 'Position', 'Department', 'Dev Goals', 'Goals Completed in Range', 'Milestones', 'Training Readiness'],
+      headers: [tr('Employee'), tr('Position'), tr('Department'), tr('Dev Goals'), tr('Goals Completed in Range'), tr('Milestones'), tr('Training Readiness')],
       rows: emps.map(e => {
         const rec = state.growthRecords[e.id] || { goals: [], milestones: [] };
         const p = Store.getEmployeeTrainingProgress(e.id);
@@ -216,35 +218,35 @@ window.Worksemble.Monitor = (() => {
 
     return `
       ${pageHeader(
-        'Monitor / Reporting',
-        'Organizational Reports & Exports',
-        'Filter training, development, and workload performance data across date ranges and departments.',
-        `<button type="button" class="btn secondary" data-action="print-report">Print / PDF</button>
-         <button type="button" class="btn" data-action="export-report-csv">${icon('download', 15)} Export CSV</button>`
+        tr('Monitor / Reporting'),
+        tr('Organizational Reports & Exports'),
+        tr('Filter training, development, and workload performance data across date ranges and departments.'),
+        `<button type="button" class="btn secondary" data-action="print-report">${tr('Print / PDF')}</button>
+         <button type="button" class="btn" data-action="export-report-csv">${icon('download', 15)} ${tr('Export CSV')}</button>`
       )}
 
       <div class="card" style="margin-bottom:16px">
         <div class="grid-3">
           <div>
-            <label class="field-label" for="rep-type">Report Category</label>
+            <label class="field-label" for="rep-type">${tr('Report Category')}</label>
             <select id="rep-type" class="field" data-report-filter="reportType">
-              <option value="training" ${reportType === 'training' ? 'selected' : ''}>Training Completion Report</option>
-              <option value="development" ${reportType === 'development' ? 'selected' : ''}>Employee Development Report</option>
-              <option value="workload" ${reportType === 'workload' ? 'selected' : ''}>Workload & Tasks Report</option>
+              <option value="training" ${reportType === 'training' ? 'selected' : ''}>${tr('Training Completion Report')}</option>
+              <option value="development" ${reportType === 'development' ? 'selected' : ''}>${tr('Employee Development Report')}</option>
+              <option value="workload" ${reportType === 'workload' ? 'selected' : ''}>${tr('Workload & Tasks Report')}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="rep-range">Date Range</label>
+            <label class="field-label" for="rep-range">${tr('Date Range')}</label>
             <select id="rep-range" class="field" data-report-filter="reportRange">
-              <option value="7d" ${range === '7d' ? 'selected' : ''}>Last 7 Days</option>
-              <option value="30d" ${range === '30d' ? 'selected' : ''}>Last 30 Days</option>
-              <option value="qtd" ${range === 'qtd' ? 'selected' : ''}>Quarter to Date</option>
+              <option value="7d" ${range === '7d' ? 'selected' : ''}>${tr('Last 7 Days')}</option>
+              <option value="30d" ${range === '30d' ? 'selected' : ''}>${tr('Last 30 Days')}</option>
+              <option value="qtd" ${range === 'qtd' ? 'selected' : ''}>${tr('Quarter to Date')}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="rep-dept">Department</label>
+            <label class="field-label" for="rep-dept">${tr('Department')}</label>
             <select id="rep-dept" class="field" data-report-filter="reportDept">
-              <option value="all" ${dept === 'all' ? 'selected' : ''}>All Departments</option>
+              <option value="all" ${dept === 'all' ? 'selected' : ''}>${tr('All Departments')}</option>
               ${state.organization.departments.map(d => `<option value="${esc(d)}" ${dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
             </select>
           </div>
@@ -254,10 +256,10 @@ window.Worksemble.Monitor = (() => {
       <div class="card">
         <div class="card-head">
           <div>
-            <h3>Generated Report Preview</h3>
-            <p>Showing ${data.rows.length} records · Filter: ${esc(dept)} · Range: ${esc(data.rangeLabel)} (since ${Store.formatShortDate(data.rangeStart)})</p>
+            <h3>${tr('Generated Report Preview')}</h3>
+            <p>${tr('Showing {0} records · Filter: {1} · Range: {2} (since {3})', data.rows.length, dept === 'all' ? tr('All Departments') : esc(dept), esc(data.rangeLabel), Store.formatShortDate(data.rangeStart))}</p>
           </div>
-          <span class="badge blue">Live Workspace Data</span>
+          <span class="badge blue">${tr('Live Workspace Data')}</span>
         </div>
 
         <div class="table-wrap">
@@ -294,18 +296,18 @@ window.Worksemble.Monitor = (() => {
 
     return `
       ${pageHeader(
-        'Monitor / Notification Center',
-        'Notification Center',
-        'Stay on top of training assignments, upcoming events, task deadlines, and workspace announcements.',
-        `<button type="button" class="btn secondary" data-action="mark-all-read">${icon('check', 15)} Mark All Read</button>`
+        tr('Monitor / Notification Center'),
+        tr('Notification Center'),
+        tr('Stay on top of training assignments, upcoming events, task deadlines, and workspace announcements.'),
+        `<button type="button" class="btn secondary" data-action="mark-all-read">${icon('check', 15)} ${tr('Mark All Read')}</button>`
       )}
 
       <div class="row between wrap" style="margin-bottom:16px">
         <div class="filter-pills">
-          <button type="button" class="pill-btn ${filter === 'all' ? 'active' : ''}" data-action="filter-notifs" data-filter="all">All</button>
-          <button type="button" class="pill-btn ${filter === 'unread' ? 'active' : ''}" data-action="filter-notifs" data-filter="unread">Unread</button>
+          <button type="button" class="pill-btn ${filter === 'all' ? 'active' : ''}" data-action="filter-notifs" data-filter="all">${tr('All')}</button>
+          <button type="button" class="pill-btn ${filter === 'unread' ? 'active' : ''}" data-action="filter-notifs" data-filter="unread">${tr('Unread')}</button>
           ${categories.map(c => `
-            <button type="button" class="pill-btn ${filter === c ? 'active' : ''}" data-action="filter-notifs" data-filter="${c}">${c}</button>
+            <button type="button" class="pill-btn ${filter === c ? 'active' : ''}" data-action="filter-notifs" data-filter="${c}">${trv(c)}</button>
           `).join('')}
         </div>
       </div>
@@ -319,19 +321,19 @@ window.Worksemble.Monitor = (() => {
               </span>
               <div class="row-meta">
                 <div class="row" style="gap:7px">
-                  <strong>${esc(n.title)}</strong>
-                  ${!n.read ? '<span class="badge red">Unread</span>' : ''}
-                  <span class="badge">${esc(n.category)}</span>
+                  <strong>${esc(trs(n.title))}</strong>
+                  ${!n.read ? `<span class="badge red">${trv('Unread')}</span>` : ''}
+                  <span class="badge">${esc(trv(n.category))}</span>
                 </div>
-                <small>${esc(n.detail)} · ${esc(n.time)}</small>
+                <small>${esc(trs(n.detail))} · ${esc(trs(n.time))}</small>
               </div>
             </div>
             <div class="row">
-              ${!n.read ? `<button type="button" class="btn sm secondary" data-action="mark-notif-read" data-id="${n.id}">Mark Read</button>` : ''}
-              <button type="button" class="btn sm" data-action="open-notif-target" data-id="${n.id}" data-route="${esc(n.route)}">Open</button>
+              ${!n.read ? `<button type="button" class="btn sm secondary" data-action="mark-notif-read" data-id="${n.id}">${tr('Mark Read')}</button>` : ''}
+              <button type="button" class="btn sm" data-action="open-notif-target" data-id="${n.id}" data-route="${esc(n.route)}">${tr('Open')}</button>
             </div>
           </div>
-        `).join('') || '<div class="empty-state"><strong>All caught up</strong><span>No notifications match this filter.</span></div>'}
+        `).join('') || `<div class="empty-state"><strong>${tr('All caught up')}</strong><span>${tr('No notifications match this filter.')}</span></div>`}
       </div>
     `;
   }

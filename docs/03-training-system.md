@@ -48,6 +48,11 @@ All blocks are drag-and-drop and reorderable inside a module.
 | **Audio** | MP3 + text | audio ref, transcript | upload **or record**, playback speed |
 | **Checklist** | Interactive checklist | items[] | required-to-complete flag |
 | **Quiz** | Assessment | question, options[], correctIndex | single/multi answer (open), explanation |
+| **Select several** (`multi`) | More than one right answer | question, options[], correct[] | explanation |
+| **Match pairs** (`match`) | Connect items | question, pairs[{ left, right }] | explanation |
+| **Put in order** (`order`) | Arrange steps | question, items[] in the right order | explanation |
+| **Type the answer** (`typed`) | Short written answer | question, answers[] (all accepted) | explanation |
+| **Choice** (`choice`) | Lets people pick their path | question, options[] | paths |
 | **File Reference** | Link to a document | title, url/ref, description | download vs preview |
 | **Acknowledgement** | Explicit consent/confirmation | statement | required checkbox |
 
@@ -76,6 +81,31 @@ The player must **not** feel like a vertical Google-Forms page.
 ```
 
 - **Time dimension (open semantics, Q12):** blocks may be time-aware – e.g., minimum dwell time before continuing, timed quiz, or time-ordered release. Needs a precise definition.
+
+### Exercises
+
+- `js/modules/exercise-logic.ts` decides what is right; `js/modules/exercises.ts` draws the exercises and their editor.
+- People answer, press **Check answer**, get feedback at once and can try again. After two wrong tries they can see the answer, but still have to give it.
+- Typed answers ignore capitals, accents, extra spaces and punctuation at the ends. Identical texts in pairs or steps are interchangeable.
+- The finish page lists what is still to do, with a link to each step. An exercise that is not filled in cannot be published.
+- When everything is right, the app sends the answers in the form of `answerKey()`, and the Firestore rules compare them with the private grading map. New exercise types need no new rules as long as `answerKey()` returns a number, text or a flat list.
+
+### Paths (if / else if / otherwise)
+
+- `js/modules/paths.ts` holds the logic, `js/modules/path-view.ts` the builder fields and the path map.
+- A step stores `branches: { [answer]: stepId }` (option number, or `right` / `wrong` for exercises) and `next: stepId` (“otherwise”, or where any other step continues). `__finish__` ends the training. Without them, steps continue in order.
+- **If** (type `choice`) has 2 to 8 options, each with steps of its own. Such a step stores `within: { choice, option }`; the list stays flat, `arrange()` keeps the order and `link()` turns the structure into the jumps above. Ifs can be nested.
+- Pressing an option opens its first step. After its last step people choose: go back for another option, or continue after the If. `once: true` on the If turns going back off. Only the steps of the last option are required; someone who finished one option and only looked into another keeps the finished one.
+- As soon as one answer of a question has a path, every answer to it is accepted and leads on. To make people try again, send them back to an earlier step: the question is then asked anew.
+- Only the steps on the path a person took are required.
+- Publishing is refused when a path never reaches the end, or when a part of it has more than 300 different ways through.
+- On publishing, the training is split at the steps everyone passes, into at most 12 parts. The private grading map gets `parts: [{ ways: [{ answers, checks }] }]`, and a completion sends `parts: [{ answers, checks }]` instead of `quizDraft` and `checkedBlocks`. The Firestore rules look each part up. `routed: 2` on the training marks this; older published trainings keep requiring every step until they are saved again.
+
+### Look, movement and points
+
+- Every training and template has a `look`: `{ color, icon, motion, celebrate, points }`. `js/modules/look.ts` holds the choices, `cleanLook()` fills in anything missing, and the colors are in `css/modules.css`. The builder shows them under **Look and effects**.
+- `js/modules/effects.ts` plays the movement between steps and the celebrations. The whole screen is redrawn on every action, so it compares the training before and after and animates the difference. Devices set to reduce motion get no movement.
+- Points: 10 for each right answer, 5 for each finished checklist or confirmation, on the path that was taken. They are worked out from the saved answers and not stored, so they cannot be collected twice. They do not count towards the member level yet.
 
 ### Completion & grading
 
@@ -113,4 +143,4 @@ Training creation
 - The builder draft keeps blocks flat with a `moduleId`; modules are regrouped when saving.
 - Assigning a template deep-clones its modules and blocks with new ids – the snapshot rule from section 1.
 - **Player:** slides are rendered horizontally (`playerIndex`), with a visited-slide history (`playerHistory`) so Previous follows branch jumps, and zoom (`playerZoom`, 85–135%). Arrow keys navigate.
-- **Branching:** stored per quiz block as `branches: { [optionIndex]: targetBlockId }`. When the picked answer has a target, Next jumps to that block instead of the next slide. Edited in the builder under each quiz block.
+- **Branching:** see “Paths” in section 3.

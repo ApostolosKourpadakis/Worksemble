@@ -7,6 +7,7 @@
 import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { requireFirebase } from './firebase.js';
 import { usernameKey } from './profile-model.ts';
+import { tr } from '../i18n/i18n.ts';
 
 const reservationRef = username => doc(requireFirebase().db, 'usernames', usernameKey(username));
 
@@ -26,7 +27,7 @@ export function reserveUsername(batch, username, currentKey = '') {
 }
 
 export function usernameTakenError() {
-  const err = new Error('That username is already taken. Choose another one.');
+  const err = new Error(tr('That username is already taken. Choose another one.'));
   err.code = 'username-taken';
   return err;
 }

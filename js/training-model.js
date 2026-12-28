@@ -5,6 +5,8 @@
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.TrainingModel = (() => {
+  const moduleTitle = n => (window.Worksemble.moduleTitle ? window.Worksemble.moduleTitle(n) : `Module ${n}`);
+
   /**
    * Returns an ordered module list for any template/training-like object.
    * Each module: { id, title, description, category, order, blocks[] }.
@@ -15,7 +17,7 @@ window.Worksemble.TrainingModel = (() => {
       return source.modules
         .map((m, i) => ({
           id: m.id || `mod_${i + 1}`,
-          title: m.title || `Module ${i + 1}`,
+          title: m.title || moduleTitle(i + 1),
           description: m.description || '',
           category: m.category || source.category || 'Onboarding',
           order: typeof m.order === 'number' ? m.order : i,
@@ -26,7 +28,7 @@ window.Worksemble.TrainingModel = (() => {
     const blocks = Array.isArray(source.blocks) ? source.blocks : [];
     return [{
       id: 'mod_1',
-      title: 'Module 1',
+      title: moduleTitle(1),
       description: source.description || '',
       category: source.category || 'Onboarding',
       order: 0,

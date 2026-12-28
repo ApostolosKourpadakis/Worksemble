@@ -9,7 +9,7 @@
 .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .between { justify-content: space-between; }
-.wrap { flex-wrap: wrap; }
+.wrap, .row:has(> .badge + .badge) { flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
 
 /* Cards */
@@ -474,6 +474,7 @@ textarea.field {
 }
 
 .table th {
+  white-space: nowrap;
   text-align: left;
   padding: 11px 13px;
   font-size: 11px;
@@ -490,6 +491,14 @@ textarea.field {
   font-size: 13px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
+}
+
+.table td .badge {
+  white-space: nowrap;
+}
+
+.table td > .row > .row-meta {
+  min-width: 170px;
 }
 
 .table tbody tr:last-child td {
@@ -519,6 +528,10 @@ textarea.field {
   min-width: 0;
   flex: 1 1 160px;
   overflow-wrap: anywhere;
+}
+
+.list-row > .row:has(> .row-meta) {
+  flex: 1 1 220px;
 }
 
 .row-meta strong {

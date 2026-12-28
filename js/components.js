@@ -1,4 +1,6 @@
 /* Worksemble Shared UI Components & Navigation Chrome */
+import { tr, trv } from './i18n/i18n.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.UI = (() => {
@@ -24,7 +26,7 @@ window.Worksemble.UI = (() => {
     if (person.photoURL) {
       return `<span class="avatar photo" style="width:${size}px;height:${size}px"><img src="${esc(person.photoURL)}" alt=""></span>`;
     }
-    return `<span class="avatar ${esc(tone)}" style="width:${size}px;height:${size}px;font-size:${Math.max(10, Math.round(size * 0.34))}px">${esc(person.initials || 'WS')}</span>`;
+    return `<span class="avatar ${esc(tone)}" style="width:${size}px;height:${size}px;font-size:${Math.max(10, Math.round(size * 0.34))}px">${esc(person.initials || tr('WS'))}</span>`;
   }
 
   // Marks the label of every required control with `.required` so CSS can draw
@@ -71,59 +73,59 @@ window.Worksemble.UI = (() => {
   const NAV_GROUPS = [
     {
       id: 'development',
-      label: 'Development',
+      label: tr('Development'),
       items: [
-        { id: 'training', label: 'Training', icon: 'training' },
-        { id: 'growth', label: 'Growth', icon: 'growth' },
-        { id: 'templates', label: 'Templates', icon: 'templates', employerOnly: true }
+        { id: 'training', label: tr('Training'), icon: 'training' },
+        { id: 'growth', label: tr('Growth'), icon: 'growth' },
+        { id: 'templates', label: tr('Templates'), icon: 'templates', employerOnly: true }
       ]
     },
     {
       id: 'team',
-      label: 'Team Organizer',
+      label: tr('Team Organizer'),
       items: [
-        { id: 'personnel', label: 'Members', icon: 'personnel' },
-        { id: 'chatroom', label: 'Chatroom', icon: 'chatroom' },
-        { id: 'space', label: 'Space', icon: 'space' }
+        { id: 'personnel', label: tr('Members'), icon: 'personnel' },
+        { id: 'chatroom', label: tr('Chatroom'), icon: 'chatroom' },
+        { id: 'space', label: tr('Space'), icon: 'space' }
       ]
     },
     {
       id: 'schedule',
-      label: 'Schedule',
+      label: tr('Schedule'),
       items: [
-        { id: 'calendar', label: 'Calendar', icon: 'calendar' },
-        { id: 'events', label: 'Events', icon: 'events' },
-        { id: 'workload', label: 'Workload', icon: 'workload' }
+        { id: 'calendar', label: tr('Calendar'), icon: 'calendar' },
+        { id: 'events', label: tr('Events'), icon: 'events' },
+        { id: 'workload', label: tr('Workload'), icon: 'workload' }
       ]
     },
     {
       id: 'monitor',
-      label: 'Monitor',
+      label: tr('Monitor'),
       items: [
-        { id: 'metrics', label: 'Business Metrics', icon: 'metrics', employerOnly: true },
-        { id: 'reporting', label: 'Reporting', icon: 'reporting', employerOnly: true },
-        { id: 'notifications', label: 'Notification Center', icon: 'notifications' }
+        { id: 'metrics', label: tr('Business Metrics'), icon: 'metrics', employerOnly: true },
+        { id: 'reporting', label: tr('Reporting'), icon: 'reporting', employerOnly: true },
+        { id: 'notifications', label: tr('Notification Center'), icon: 'notifications' }
       ]
     }
   ];
 
   const ROUTE_TITLES = {
-    admin_home: { group: 'Admin Workspace', label: 'Admin Home' },
-    employee_hub: { group: 'Employee Workspace', label: 'My Home' },
-    growth: { group: 'Development', label: 'Growth' },
-    templates: { group: 'Development', label: 'Templates' },
-    training: { group: 'Development', label: 'Training' },
-    personnel: { group: 'Team Organizer', label: 'Members' },
-    chatroom: { group: 'Team Organizer', label: 'Chatroom' },
-    space: { group: 'Team Organizer', label: 'Space' },
-    calendar: { group: 'Schedule', label: 'Calendar' },
-    events: { group: 'Schedule', label: 'Events' },
-    workload: { group: 'Schedule', label: 'Workload' },
-    metrics: { group: 'Monitor', label: 'Business Metrics' },
-    reporting: { group: 'Monitor', label: 'Reporting' },
-    notifications: { group: 'Monitor', label: 'Notification Center' },
-    profile: { group: 'Account', label: 'Profile' },
-    settings: { group: 'Account', label: 'Settings' }
+    admin_home: { group: tr('Admin Workspace'), label: tr('Admin Home') },
+    employee_hub: { group: tr('Employee Workspace'), label: tr('My Home') },
+    growth: { group: tr('Development'), label: tr('Growth') },
+    templates: { group: tr('Development'), label: tr('Templates') },
+    training: { group: tr('Development'), label: tr('Training') },
+    personnel: { group: tr('Team Organizer'), label: tr('Members') },
+    chatroom: { group: tr('Team Organizer'), label: tr('Chatroom') },
+    space: { group: tr('Team Organizer'), label: tr('Space') },
+    calendar: { group: tr('Schedule'), label: tr('Calendar') },
+    events: { group: tr('Schedule'), label: tr('Events') },
+    workload: { group: tr('Schedule'), label: tr('Workload') },
+    metrics: { group: tr('Monitor'), label: tr('Business Metrics') },
+    reporting: { group: tr('Monitor'), label: tr('Reporting') },
+    notifications: { group: tr('Monitor'), label: tr('Notification Center') },
+    profile: { group: tr('Account'), label: tr('Profile') },
+    settings: { group: tr('Account'), label: tr('Settings') }
   };
 
   function unreadNotificationsCount(state) {
@@ -145,14 +147,14 @@ window.Worksemble.UI = (() => {
         ${list.map(s => `
           <label class="skill-pill">
             <input type="checkbox" name="skills" value="${esc(s)}" ${names.has(s) ? 'checked' : ''}>
-            <span>${esc(s)}</span>
+            <span>${esc(trv(s))}</span>
           </label>
         `).join('')}
-        <button type="button" class="skill-pill add" data-action="skill-add-open">${icon('plus', 13)}<span>Add skill</span></button>
+        <button type="button" class="skill-pill add" data-action="skill-add-open">${icon('plus', 13)}<span>${tr('Add skill')}</span></button>
         <span class="skill-pill-editor" hidden>
-          <input type="text" class="field" maxlength="60" placeholder="Custom skill name" aria-label="Custom skill name" data-skill-input>
-          <button type="button" class="btn sm" data-action="skill-add-confirm">Add</button>
-          <button type="button" class="icon-btn" data-action="skill-add-cancel" aria-label="Cancel adding skill" title="Cancel">${icon('close', 14)}</button>
+          <input type="text" class="field" maxlength="60" placeholder="${tr('Custom skill name')}" aria-label="${tr('Custom skill name')}" data-skill-input>
+          <button type="button" class="btn sm" data-action="skill-add-confirm">${tr('Add')}</button>
+          <button type="button" class="icon-btn" data-action="skill-add-cancel" aria-label="${tr('Cancel adding skill')}" title="${tr('Cancel')}">${icon('close', 14)}</button>
         </span>
       </div>
     `;
@@ -217,7 +219,7 @@ window.Worksemble.UI = (() => {
 
     return `
       <div class="sidebar-backdrop ${state.sidebarOpen ? 'open' : ''}" data-action="close-sidebar"></div>
-      <aside class="sidebar ${state.sidebarOpen ? 'open' : ''} ${collapsed ? 'is-collapsed' : ''}" aria-label="Primary Navigation">
+      <aside class="sidebar ${state.sidebarOpen ? 'open' : ''} ${collapsed ? 'is-collapsed' : ''}" aria-label="${tr('Primary Navigation')}">
         <div class="brand-area">
           <div class="brand-logo" aria-hidden="true">
             <div class="brand-triad">
@@ -227,30 +229,31 @@ window.Worksemble.UI = (() => {
             </div>
           </div>
           <div class="brand-text">
-            <strong>Worksemble</strong>
-            <small>Workforce Platform</small>
+            <strong>${tr('Worksemble')}</strong>
+            <small>${tr('Workforce Platform')}</small>
           </div>
         </div>
 
-        <div class="workspace-pill"${collapsed ? ` title="${esc(state.organization.name)}"` : ''}>
+        <${isCloud ? 'button type="button" data-action="open-workspaces"' : 'div'} class="workspace-pill"${collapsed ? ` title="${esc(state.organization.name)}"` : ''}>
           <div class="workspace-badge">${esc(state.organization.name.slice(0, 2).toUpperCase())}</div>
           <div class="workspace-meta">
             <strong>${esc(state.organization.name)}</strong>
-            <small>${isEmployee ? 'Employee Workspace' : (isCloud ? 'Admin Workspace · Live' : 'Admin Workspace')}</small>
+            <small>${isEmployee ? tr('Employee Workspace') : (isCloud ? tr('Admin Workspace · Live') : tr('Admin Workspace'))}</small>
           </div>
-        </div>
+          ${isCloud ? icon('chevronDown', 14) : ''}
+        </${isCloud ? 'button' : 'div'}>
 
         <nav class="nav-scroll">
           ${!isEmployee ? `
-            <button type="button" class="nav-item ${state.route === 'admin_home' ? 'active' : ''}" data-route="admin_home" style="margin-bottom:8px"${tip('Admin Home')}>
+            <button type="button" class="nav-item ${state.route === 'admin_home' ? 'active' : ''}" data-route="admin_home" style="margin-bottom:8px"${tip(tr('Admin Home'))}>
               ${icon('home', 16)}
-              <span>Admin Home</span>
+              <span>${tr('Admin Home')}</span>
             </button>
           ` : ''}
           ${isEmployee ? `
-            <button type="button" class="nav-item ${state.route === 'employee_hub' ? 'active' : ''}" data-route="employee_hub" style="margin-bottom:8px"${tip('My Home')}>
+            <button type="button" class="nav-item ${state.route === 'employee_hub' ? 'active' : ''}" data-route="employee_hub" style="margin-bottom:8px"${tip(tr('My Home'))}>
               ${icon('home', 16)}
-              <span>My Home</span>
+              <span>${tr('My Home')}</span>
             </button>
           ` : ''}
 
@@ -280,38 +283,38 @@ window.Worksemble.UI = (() => {
           <div class="sidebar-divider"></div>
 
           <div class="sidebar-account">
-            <button type="button" class="nav-item ${state.route === 'profile' ? 'active' : ''}" data-route="profile"${tip('Profile')}>
+            <button type="button" class="nav-item ${state.route === 'profile' ? 'active' : ''}" data-route="profile"${tip(tr('Profile'))}>
               ${icon('profile', 16)}
-              <span>Profile</span>
+              <span>${tr('Profile')}</span>
             </button>
-            <button type="button" class="nav-item ${state.route === 'settings' ? 'active' : ''}" data-route="settings"${tip('Settings')}>
+            <button type="button" class="nav-item ${state.route === 'settings' ? 'active' : ''}" data-route="settings"${tip(tr('Settings'))}>
               ${icon('settings', 16)}
-              <span>Settings</span>
+              <span>${tr('Settings')}</span>
             </button>
           </div>
         </nav>
 
         ${isCloud ? `
           <div class="sidebar-demo-note live">
-            <strong>Live Workspace</strong>
+            <strong>${tr('Live Workspace')}</strong>
             ${isEmployee
-              ? 'Connected to Firebase. Your training, growth, schedule, tasks, and team spaces read and write live workspace data.'
-              : "Connected to Firebase. Every module reads and writes your organization's live Firestore data."}
+              ? tr('Connected to Firebase. Your training, growth, schedule, tasks, and team spaces read and write live workspace data.')
+              : tr('Connected to Firebase. Every module reads and writes your organization\'s live Firestore data.')}
           </div>
         ` : `
           <div class="sidebar-demo-note">
-            <strong>Interactive Demo · Sample Data</strong>
-            Fictional sample data stored locally in your browser. Role switch updates permissions live.
+            <strong>${tr('Interactive Demo · Sample Data')}</strong>
+            ${tr('Fictional sample data stored locally in your browser. Role switch updates permissions live.')}
           </div>
         `}
 
-        <div class="sidebar-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize navigation sidebar" aria-valuemin="${SIDEBAR_MIN}" aria-valuemax="${SIDEBAR_MAX}" aria-valuenow="${prefs.width}" tabindex="0" title="Drag to resize · Double-click to reset width"></div>
+        <div class="sidebar-resize-handle" role="separator" aria-orientation="vertical" aria-label="${tr('Resize navigation sidebar')}" aria-valuemin="${SIDEBAR_MIN}" aria-valuemax="${SIDEBAR_MAX}" aria-valuenow="${prefs.width}" tabindex="0" title="${tr('Drag to resize · Double-click to reset width')}"></div>
       </aside>
     `;
   }
 
   function renderTopbar(state) {
-    const meta = ROUTE_TITLES[state.route] || { group: 'Worksemble', label: 'Workspace' };
+    const meta = ROUTE_TITLES[state.route] || { group: tr('Worksemble'), label: tr('Workspace') };
     const unread = unreadNotificationsCount(state);
     const isCloud = !!state.cloudMode;
     const currentUser = isCloud ? state.adminProfile : (state.role === 'employer' ? state.adminProfile : Store.getActiveEmployee());
@@ -321,10 +324,10 @@ window.Worksemble.UI = (() => {
     return `
       <header class="topbar">
         <div class="topbar-left">
-          <button type="button" class="icon-btn tablet-menu-btn" data-action="open-sidebar" aria-label="Open navigation menu">
+          <button type="button" class="icon-btn tablet-menu-btn" data-action="open-sidebar" aria-label="${tr('Open navigation menu')}">
             ${icon('menu', 18)}
           </button>
-          <button type="button" class="icon-btn desktop-collapse-btn" data-action="toggle-sidebar-collapse" aria-label="${sidebarPrefsState().collapsed ? 'Expand sidebar' : 'Collapse sidebar'}" title="${sidebarPrefsState().collapsed ? 'Expand sidebar' : 'Collapse sidebar'}" aria-expanded="${!sidebarPrefsState().collapsed}">
+          <button type="button" class="icon-btn desktop-collapse-btn" data-action="toggle-sidebar-collapse" aria-label="${sidebarPrefsState().collapsed ? tr('Expand sidebar') : tr('Collapse sidebar')}" title="${sidebarPrefsState().collapsed ? tr('Expand sidebar') : tr('Collapse sidebar')}" aria-expanded="${!sidebarPrefsState().collapsed}">
             ${icon(sidebarPrefsState().collapsed ? 'chevronRight' : 'chevronLeft', 17)}
           </button>
           <div class="breadcrumb">
@@ -335,51 +338,51 @@ window.Worksemble.UI = (() => {
             <strong>${esc(meta.label)}</strong>
           </div>
           ${isCloud ? `
-            <span class="live-pill" title="This workspace is connected to Firebase">
+            <span class="live-pill" title="${tr('This workspace is connected to Firebase')}">
               ${icon('shield', 14)}
-              <span>Live workspace</span>
+              <span>${tr('Live workspace')}</span>
             </span>
           ` : `
-            <button type="button" class="global-search-trigger" data-action="open-search" aria-label="Global search">
+            <button type="button" class="global-search-trigger" data-action="open-search" aria-label="${tr('Global search')}">
               ${icon('search', 15)}
-              <span>Search people, training, tasks...</span>
-              <span class="kbd">Ctrl K</span>
+              <span>${tr('Search people, training, tasks...')}</span>
+              <span class="kbd">${tr('Ctrl K')}</span>
             </button>
           `}
         </div>
 
         <div class="topbar-right">
           ${isCloud ? `
-            <span class="account-chip" title="Signed in account">
+            <span class="account-chip" title="${tr('Signed in account')}">
               ${icon('shield', 13)}
               <span>${esc(cloudRoleLabel)}</span>
             </span>
-            <button type="button" class="icon-btn" data-action="sign-out" title="Sign out" aria-label="Sign out">
+            <button type="button" class="icon-btn" data-action="sign-out" title="${tr('Sign out')}" aria-label="${tr('Sign out')}">
               ${icon('logout', 17)}
             </button>
           ` : `
-            <div class="role-switcher" role="group" aria-label="User Experience Role Switcher">
+            <div class="role-switcher" role="group" aria-label="${tr('User Experience Role Switcher')}">
               <button type="button" class="${state.role === 'employer' ? 'active' : ''}" data-action="switch-role" data-role="employer">
                 ${icon('building', 14)}
-                <span>Admin</span>
+                <span>${tr('Admin')}</span>
               </button>
               <button type="button" class="${state.role === 'employee' ? 'active' : ''}" data-action="switch-role" data-role="employee">
                 ${icon('profile', 14)}
-                <span>Employee</span>
+                <span>${tr('Employee')}</span>
               </button>
             </div>
           `}
 
-          <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle Light/Dark Mode" aria-label="Toggle Light or Dark theme">
+          <button type="button" class="icon-btn" data-action="toggle-theme" title="${tr('Toggle Light/Dark Mode')}" aria-label="${tr('Toggle Light or Dark theme')}">
             ${icon(state.theme === 'dark' ? 'sun' : 'moon', 17)}
           </button>
 
-          <button type="button" class="icon-btn" data-route="notifications" title="Notification Center" aria-label="Notification Center">
+          <button type="button" class="icon-btn" data-route="notifications" title="${tr('Notification Center')}" aria-label="${tr('Notification Center')}">
             ${icon('notifications', 17)}
-            ${unread > 0 ? '<span class="notif-dot"></span>' : ''}
+            ${unread > 0 ? `<span class="notif-dot"></span>` : ''}
           </button>
 
-          <button type="button" style="border:0;background:transparent;padding:0;display:flex;align-items:center;gap:8px" data-route="profile" title="Open Profile">
+          <button type="button" style="border:0;background:transparent;padding:0;display:flex;align-items:center;gap:8px" data-route="profile" title="${tr('Open Profile')}">
             ${avatar(currentUser, 36)}
           </button>
         </div>
@@ -388,8 +391,8 @@ window.Worksemble.UI = (() => {
   }
 
   function CloudPagesRoleLabel(role) {
-    const labels = { owner: 'Owner', admin: 'Admin', manager: 'Manager', employee: 'Employee' };
-    return labels[role] || 'Member';
+    const labels = { owner: tr('Owner'), admin: tr('Admin'), manager: tr('Manager'), employee: tr('Employee') };
+    return labels[role] || tr('Member');
   }
 
   function renderMobileBottomNav(state) {
@@ -399,33 +402,33 @@ window.Worksemble.UI = (() => {
     const items = isCloud
       ? (isEmployee
           ? [
-              { id: 'employee_hub', label: 'Home', icon: 'home' },
-              { id: 'training', label: 'Training', icon: 'training' },
-              { id: 'calendar', label: 'Schedule', icon: 'calendar' },
-              { id: 'chatroom', label: 'Chat', icon: 'chatroom' }
+              { id: 'employee_hub', label: tr('Home'), icon: 'home' },
+              { id: 'training', label: tr('Training'), icon: 'training' },
+              { id: 'calendar', label: tr('Schedule'), icon: 'calendar' },
+              { id: 'chatroom', label: tr('Chat'), icon: 'chatroom' }
             ]
           : [
-              { id: 'admin_home', label: 'Home', icon: 'home' },
-              { id: 'training', label: 'Training', icon: 'training' },
-              { id: 'personnel', label: 'Team', icon: 'personnel' },
-              { id: 'calendar', label: 'Schedule', icon: 'calendar' }
+              { id: 'admin_home', label: tr('Home'), icon: 'home' },
+              { id: 'training', label: tr('Training'), icon: 'training' },
+              { id: 'personnel', label: tr('Team'), icon: 'personnel' },
+              { id: 'calendar', label: tr('Schedule'), icon: 'calendar' }
             ])
       : (isEmployee
           ? [
-              { id: 'employee_hub', label: 'Home', icon: 'home' },
-              { id: 'training', label: 'Training', icon: 'training' },
-              { id: 'calendar', label: 'Schedule', icon: 'calendar' },
-              { id: 'chatroom', label: 'Chat', icon: 'chatroom' }
+              { id: 'employee_hub', label: tr('Home'), icon: 'home' },
+              { id: 'training', label: tr('Training'), icon: 'training' },
+              { id: 'calendar', label: tr('Schedule'), icon: 'calendar' },
+              { id: 'chatroom', label: tr('Chat'), icon: 'chatroom' }
             ]
           : [
-              { id: 'training', label: 'Develop', icon: 'training' },
-              { id: 'personnel', label: 'Team', icon: 'personnel' },
-              { id: 'calendar', label: 'Schedule', icon: 'calendar' },
-              { id: 'metrics', label: 'Monitor', icon: 'metrics' }
+              { id: 'training', label: tr('Develop'), icon: 'training' },
+              { id: 'personnel', label: tr('Team'), icon: 'personnel' },
+              { id: 'calendar', label: tr('Schedule'), icon: 'calendar' },
+              { id: 'metrics', label: tr('Monitor'), icon: 'metrics' }
             ]);
 
     return `
-      <nav class="mobile-bottom-nav" aria-label="Mobile Bottom Navigation">
+      <nav class="mobile-bottom-nav" aria-label="${tr('Mobile Bottom Navigation')}">
         ${items.map(it => `
           <button type="button" class="mobile-nav-btn ${state.route === it.id ? 'active' : ''}" data-route="${it.id}">
             ${icon(it.icon, 19)}
@@ -434,8 +437,8 @@ window.Worksemble.UI = (() => {
         `).join('')}
         <button type="button" class="mobile-nav-btn ${state.mobileMoreOpen ? 'active' : ''}" data-action="open-mobile-more">
           ${icon('more', 19)}
-          <span>More</span>
-          ${unread > 0 ? '<span class="mobile-nav-dot"></span>' : ''}
+          <span>${tr('More')}</span>
+          ${unread > 0 ? `<span class="mobile-nav-dot"></span>` : ''}
         </button>
       </nav>
     `;

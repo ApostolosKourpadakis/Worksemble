@@ -128,6 +128,26 @@ await testEnv.withSecurityRulesDisabled(async ctx => {
     updatedAt: now
   });
 
+  put('organizations/org_a/trainings/trn_exercises', {
+    title: 'Exercises', description: 'd', category: 'Onboarding', department: 'All Departments', durationMin: 10,
+    status: 'published', assignedTo: ['emp_1'], updatedAt: '2026-01-01', blocks: []
+  });
+  put('organizations/org_a/trainings/trn_exercises/grading/current', {
+    answers: { multi: [0, 2], match: [0, 1], order: [0, 1, 2], typed: 'fire exit' }, checks: {}, updatedAt: now
+  });
+
+  put('organizations/org_a/trainings/trn_paths', {
+    title: 'Paths', description: 'd', category: 'Onboarding', department: 'All Departments', durationMin: 10,
+    status: 'published', assignedTo: ['emp_1'], updatedAt: '2026-01-01', blocks: []
+  });
+  put('organizations/org_a/trainings/trn_paths/grading/current', {
+    answers: { q: 1, m: [0, 2] }, checks: { why_0: true }, updatedAt: now,
+    parts: [
+      { ways: [{ answers: { q: 1 }, checks: {} }, { answers: { q: 0 }, checks: { why_0: true } }] },
+      ...Array.from({ length: 11 }, (_, i) => ({ ways: Array.from({ length: 8 }, (__, n) => ({ answers: { [`if${i}`]: n, m: [0, 2] }, checks: { [`s${i}${n}_0`]: true } })) }))
+    ]
+  });
+
   put('organizations/org_a/trainings/trn_other', {
     title: 'Published Other', description: 'd', category: 'Onboarding', department: 'All Departments', durationMin: 10,
     status: 'published', assignedTo: ['emp_2'], blocks: [], updatedAt: '2026-01-01'
@@ -382,7 +402,14 @@ await test('organization list is denied', async () => {
 });
 
 console.log('\nMember management');
-await test('owners add managers/employees/admins; admins add only manager/employee', async () => {
+await test('owners accept managers/employees/admins who asked; admins accept only manager/employee', async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    for (const [uid, email] of [['added_mgr_uid', 'added.mgr@a.test'], ['added_admin_uid', 'added.admin@a.test'], ['added_emp_uid', 'added.emp@a.test'], ['added_admin2_uid', 'added.admin2@a.test'], ['added_owner_uid', 'added.owner@a.test'], ['added_by_mgr_uid', 'm@a.test'], ['added_by_emp_uid', 'e@a.test']]) {
+      await setDoc(doc(ctx.firestore(), orgA(`joinRequests/${uid}`)), { uid, email, displayName: uid, code: 'x', createdAt: new Date() });
+    }
+  });
+  // Nobody is added to a workspace without asking.
+  await assertFails(setDoc(doc(db('owner_uid'), orgA('members/stranger_uid')), newMember('stranger_uid', 's@a.test', 'employee', 'emp_s', 'owner_uid')));
   const owner = db('owner_uid');
   await assertSucceeds(setDoc(doc(owner, orgA('members/added_mgr_uid')), newMember('added_mgr_uid', 'added.mgr@a.test', 'manager', 'emp_added_mgr', 'owner_uid')));
   await assertSucceeds(setDoc(doc(owner, orgA('members/added_admin_uid')), newMember('added_admin_uid', 'added.admin@a.test', 'admin', 'emp_added_admin', 'owner_uid')));
@@ -421,6 +448,110 @@ await test('owners delete anyone else; admins delete only manager/employee; self
   await assertFails(deleteDoc(doc(db('owner_uid'), orgA('members/owner_uid'))));
   await assertSucceeds(deleteDoc(doc(db('admin_uid'), orgA('members/added_mgr_uid'))));
   await assertFails(deleteDoc(doc(db('admin_uid'), orgA('members/added_admin_uid'))));
+});
+
+console.log('\nJoining with a code');
+const day = 24 * 60 * 60 * 1000;
+const PERSON = 'AAAABBBBCCCC';
+const TEAM = 'DDDDEEEEFFFF';
+const invite = (uid, more = {}) => ({ kind: 'person', orgName: 'Org A Renamed', role: 'employee', employeeId: 'emp_free', name: 'Free', createdBy: uid, createdAt: serverTimestamp(), expiresAt: new Date(Date.now() + 14 * day), ...more });
+const makeInvite = (uid, code, more, org = orgA) => {
+  const d = db(uid);
+  const batch = writeBatch(d);
+  batch.set(doc(d, org(`invites/${code}`)), invite(uid, more));
+  batch.set(doc(d, `inviteCodes/${code}`), { orgId: org('x').split('/')[1] });
+  return batch.commit();
+};
+/** What the app writes when someone uses a personal code. */
+const useCode = (uid, email, code, { role = 'employee', employeeId = 'emp_free', keep = false, employee = {}, member = {} } = {}) => {
+  const d = db(uid, { email, email_verified: false });
+  const batch = writeBatch(d);
+  batch.set(doc(d, orgA(`members/${uid}`)), { ...newMember(uid, email, role, employeeId), inviteCode: code, ...member });
+  batch.update(doc(d, orgA(`employees/${employeeId}`)), { authUid: uid, email, status: 'Active', updatedAt: serverTimestamp(), ...employee });
+  if (!keep) {
+    batch.delete(doc(d, orgA(`invites/${code}`)));
+    batch.delete(doc(d, `inviteCodes/${code}`));
+  }
+  return batch.commit();
+};
+await test('only owners and admins make codes, for unconnected people, for a limited time', async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    for (const id of ['emp_free', 'emp_free2']) await setDoc(doc(ctx.firestore(), orgA(`employees/${id}`)), { ...newEmployee(id), status: 'Onboarding' });
+  });
+  await assertFails(makeInvite('manager_uid', PERSON));
+  await assertFails(makeInvite('emp_uid', PERSON));
+  await assertFails(makeInvite('owner_b_uid', PERSON));
+  await assertFails(makeInvite('admin_uid', 'SHORT'));
+  await assertFails(makeInvite('admin_uid', PERSON, { role: 'admin' }));
+  await assertFails(makeInvite('admin_uid', PERSON, { employeeId: 'emp_1' }));
+  await assertFails(makeInvite('admin_uid', PERSON, { orgName: 'Some Bank' }));
+  await assertFails(makeInvite('admin_uid', PERSON, { expiresAt: new Date(Date.now() + 60 * day) }));
+  await assertFails(makeInvite('admin_uid', TEAM, { kind: 'team', employeeId: null, role: 'manager' }));
+  await assertFails(setDoc(doc(db('admin_uid'), `inviteCodes/${PERSON}`), { orgId: 'org_a' }));
+  await assertSucceeds(makeInvite('admin_uid', PERSON));
+  await assertSucceeds(makeInvite('admin_uid', TEAM, { kind: 'team', employeeId: null, name: '' }));
+});
+await test('codes can be looked up one at a time, never listed by outsiders', async () => {
+  await assertSucceeds(getDoc(doc(anon(), `inviteCodes/${PERSON}`)));
+  await assertSucceeds(getDoc(doc(anon(), orgA(`invites/${PERSON}`))));
+  await assertFails(getDocs(collection(db('join_uid'), 'inviteCodes')));
+  await assertFails(getDocs(collection(db('emp_uid'), orgA('invites'))));
+  await assertFails(getDocs(collection(db('manager_uid'), orgA('invites'))));
+  await assertSucceeds(getDocs(collection(db('admin_uid'), orgA('invites'))));
+});
+await test('a personal code gives exactly its role and record, once', async () => {
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { role: 'manager' }));
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { role: 'owner' }));
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { employeeId: 'emp_free2' }));
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { employeeId: 'emp_2' }));
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { keep: true }));
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { employee: { name: 'Boss' } }));
+  await assertFails(useCode('join_uid', 'join@x.test', PERSON, { member: { email: 'ceo@a.test' } }));
+  await assertFails(useCode('join_uid', 'join@x.test', TEAM));
+  await assertFails(useCode('join_uid', 'join@x.test', 'ZZZZZZZZZZZZ', { keep: true }));
+  await assertFails(useCode('disabled_uid', 'disabled@a.test', PERSON));
+  await assertFails(updateDoc(doc(db('join_uid'), orgA('employees/emp_free')), { authUid: 'join_uid', email: 'join_uid@a.test', status: 'Active', updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(db('join_uid'), orgA(`invites/${PERSON}`))));
+  await assertFails(deleteDoc(doc(db('join_uid'), `inviteCodes/${PERSON}`)));
+  await assertSucceeds(useCode('join_uid', 'join@x.test', PERSON));
+  await assertSucceeds(getDoc(doc(db('join_uid'), orgA('employees/emp_1'))));
+  await assertFails(useCode('late_uid', 'late@x.test', PERSON));
+});
+await test('an expired code does not work', async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), orgA('invites/GGGGHHHHJJJJ')), { ...invite('admin_uid', { employeeId: 'emp_free2' }), expiresAt: new Date(Date.now() - day) });
+    await setDoc(doc(ctx.firestore(), 'inviteCodes/GGGGHHHHJJJJ'), { orgId: 'org_a' });
+  });
+  await assertFails(useCode('late_uid', 'late@x.test', 'GGGGHHHHJJJJ', { employeeId: 'emp_free2' }));
+});
+await test('the team code only lets people ask; an admin accepts', async () => {
+  const d = db('asker_uid', { email: 'asker@x.test', email_verified: false });
+  const ask = (more = {}) => setDoc(doc(d, orgA('joinRequests/asker_uid')), { uid: 'asker_uid', email: 'asker@x.test', displayName: 'Asker', code: TEAM, createdAt: serverTimestamp(), ...more });
+  await assertFails(ask({ code: 'ZZZZZZZZZZZZ' }));
+  await assertFails(ask({ email: 'ceo@a.test' }));
+  await assertFails(setDoc(doc(db('emp_uid'), orgA('joinRequests/emp_uid')), { uid: 'emp_uid', email: 'emp_uid@a.test', displayName: 'E', code: TEAM, createdAt: serverTimestamp() }));
+  await assertSucceeds(ask());
+  await assertFails(getDoc(doc(d, orgA('employees/emp_1'))));
+  await assertFails(getDocs(collection(db('manager_uid'), orgA('joinRequests'))));
+  await assertFails(setDoc(doc(d, orgA('members/asker_uid')), newMember('asker_uid', 'asker@x.test', 'employee', 'emp_free2')));
+  const accept = (uid, employeeId, authUid = 'asker_uid') => {
+    const a = db(uid);
+    const batch = writeBatch(a);
+    batch.set(doc(a, orgA('members/asker_uid')), newMember('asker_uid', 'asker@x.test', 'employee', employeeId, uid));
+    batch.set(doc(a, orgA(`employees/${employeeId}`)), newEmployee(employeeId, { authUid, email: 'asker@x.test' }));
+    batch.delete(doc(a, orgA('joinRequests/asker_uid')));
+    return batch.commit();
+  };
+  await assertFails(accept('manager_uid', 'emp_asker'));
+  await assertFails(accept('admin_uid', 'emp_asker', 'someone_else'));
+  await assertSucceeds(accept('admin_uid', 'emp_asker'));
+  await assertSucceeds(getDoc(doc(d, orgA('employees/emp_1'))));
+});
+await test('people can cancel their own request, not those of others', async () => {
+  const d = db('asker2_uid', { email: 'asker2@x.test' });
+  await assertSucceeds(setDoc(doc(d, orgA('joinRequests/asker2_uid')), { uid: 'asker2_uid', email: 'asker2@x.test', displayName: 'A', code: TEAM, createdAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(db('asker_uid'), orgA('joinRequests/asker2_uid'))));
+  await assertSucceeds(deleteDoc(doc(d, orgA('joinRequests/asker2_uid'))));
 });
 
 console.log('\nInvitations (verified email claims a pending employee record)');
@@ -512,6 +643,36 @@ await test('trainings are employer-written and admin-deleted', async () => {
   await assertFails(deleteDoc(doc(mgr, orgA('trainings/trn_new'))));
   await assertSucceeds(deleteDoc(doc(db('admin_uid'), orgA('trainings/trn_new'))));
 });
+await test('exercise answers (lists and text) must match the private answer key', async () => {
+  const path = doc(db('emp_uid'), orgA('trainingProgress/emp_1/modules/trn_exercises'));
+  const right = { multi: [0, 2], match: [0, 1], order: [0, 1, 2], typed: 'fire exit' };
+  for (const wrong of [{ multi: [0] }, { match: [1, 0] }, { order: [0, 2, 1] }, { typed: 'exit' }, { typed: ['fire exit'] }]) {
+    await assertFails(setDoc(path, completion({ quizDraft: { ...right, ...wrong } })));
+  }
+  await assertFails(setDoc(path, completion({ quizDraft: { multi: [0, 2] } })));
+  await assertSucceeds(setDoc(path, draftProgress({ quizDraft: { multi: [1], match: [-1, 1], typed: 'ex' } })));
+  await assertSucceeds(setDoc(path, completion({ quizDraft: right })));
+});
+
+await test('with paths, one complete valid path is needed, and paths cannot be mixed', async () => {
+  const path = doc(db('emp_uid'), orgA('trainingProgress/emp_1/modules/trn_paths'));
+  const rest = Array.from({ length: 11 }, (_, i) => ({ answers: { m: [0, 2], [`if${i}`]: 7 }, checks: { [`s${i}7_0`]: true } }));
+  const done = (parts, more = {}) => setDoc(path, completion({ parts, ...more }));
+  const first = { answers: { q: 0 }, checks: { why_0: true } };
+  await assertFails(done([{ answers: { q: 0 }, checks: {} }, ...rest]));
+  await assertFails(done([{ answers: { q: 1 }, checks: { why_0: true } }, ...rest]));
+  await assertFails(done([first, ...rest.slice(1)]));
+  await assertFails(done([first, ...rest, first]));
+  await assertFails(done([...rest, first]));
+  await assertFails(done([first, ...rest.slice(0, 10), { answers: { m: [0, 2], if10: 7 }, checks: { s106_0: true } }]));
+  await assertFails(done([]));
+  await assertFails(done([first, ...rest], { quizDraft: { q: 0 } }));
+  await assertFails(setDoc(path, completion({ quizDraft: { q: 0 }, checkedBlocks: { why_0: true } })));
+  await assertFails(setDoc(path, draftProgress({ parts: [first] })));
+  await assertSucceeds(done([first, ...rest]));
+  await assertFails(setDoc(doc(db('emp_uid'), orgA('trainingProgress/emp_1/modules/trn_exercises')), completion({ parts: [first] })));
+});
+
 await test('answer keys and grading maps are employer-only', async () => {
   await assertSucceeds(getDoc(doc(db('manager_uid'), orgA('trainings/trn_pub/answers/blk_q'))));
   await assertSucceeds(getDoc(doc(db('manager_uid'), orgA('trainings/trn_pub/grading/current'))));
@@ -760,9 +921,10 @@ await test('read markers are self-only and use the server timestamp', async () =
 });
 
 console.log('\nInvites + users');
-await test('invites are admin-readable and never client-written', async () => {
+await test('invites cannot be listed by staff or changed by anyone', async () => {
   await assertSucceeds(getDoc(doc(db('admin_uid'), orgA('invites/inv_1'))));
-  await assertFails(getDoc(doc(db('manager_uid'), orgA('invites/inv_1'))));
+  await assertFails(getDocs(collection(db('manager_uid'), orgA('invites'))));
+  await assertFails(getDocs(collection(db('emp_uid'), orgA('invites'))));
   await assertFails(updateDoc(doc(db('admin_uid'), orgA('invites/inv_1')), { role: 'owner' }));
 });
 await test('user profiles are self-only and cannot be listed', async () => {

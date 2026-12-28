@@ -4,6 +4,7 @@
  * in local demo mode Admin Home is computed from the labelled sample state.
  */
 import { USERNAME_HINT, profileCompletion } from './profile-model.ts';
+import { tr, trv, trs, languagePicker } from '../i18n/i18n.ts';
 
 window.Worksemble = window.Worksemble || {};
 
@@ -11,7 +12,7 @@ window.Worksemble.CloudPages = (() => {
   const { UI, Store } = window.Worksemble;
   const { esc, icon, avatar, pageHeader, kpiCard } = UI;
 
-  const ROLE_LABELS = { owner: 'Owner', admin: 'Admin', manager: 'Manager', employee: 'Employee' };
+  const ROLE_LABELS = { owner: tr('Owner'), admin: tr('Admin'), manager: tr('Manager'), employee: tr('Employee') };
   const FIELD_OPTIONS = [
     'Technology & Software',
     'Retail & Commercial',
@@ -36,13 +37,13 @@ window.Worksemble.CloudPages = (() => {
   };
 
   function roleLabel(role) {
-    if (!role) return 'Member';
+    if (!role) return tr('Member');
     if (ROLE_LABELS[role]) return ROLE_LABELS[role];
     return String(role).charAt(0).toUpperCase() + String(role).slice(1);
   }
 
   function accountTypeLabel(type) {
-    return type === 'individual' ? 'Individual' : 'Organization';
+    return type === 'individual' ? tr('Individual') : tr('Organization');
   }
 
   function initialsFromName(name) {
@@ -63,9 +64,9 @@ window.Worksemble.CloudPages = (() => {
 
   function greetingWord() {
     const h = new Date().getHours();
-    if (h < 12) return 'Good morning';
-    if (h < 18) return 'Good afternoon';
-    return 'Good evening';
+    if (h < 12) return tr('Good morning');
+    if (h < 18) return tr('Good afternoon');
+    return tr('Good evening');
   }
 
   function emptyState(iconName, title, text) {
@@ -207,105 +208,105 @@ window.Worksemble.CloudPages = (() => {
     const role = profile.role || 'owner';
     const accountType = profile.accountType || org.accountType || 'organization';
     const isOrg = accountType === 'organization';
-    const workspaceName = org.name || (isOrg ? 'Your organization' : 'Your workspace');
+    const workspaceName = org.name || (isOrg ? tr('Your organization') : tr('Your workspace'));
 
     const headerActions = isDemo
-      ? `<span class="badge yellow">${icon('shield', 13)} Sample data preview</span>`
-      : `<span class="badge success">${icon('shield', 13)} Live from Firebase</span>
-         <button type="button" class="btn secondary" data-action="refresh-workspace">${icon('rotate', 15)} Refresh data</button>`;
+      ? `<span class="badge yellow">${icon('shield', 13)} ${tr('Sample data preview')}</span>`
+      : `<span class="badge success">${icon('shield', 13)} ${tr('Live from Firebase')}</span>
+         <button type="button" class="btn secondary" data-action="refresh-workspace">${icon('rotate', 15)} ${tr('Refresh data')}</button>`;
 
     const header = pageHeader(
-      `${workspaceName} · Admin Home`,
+      tr('{0} · Admin Home', workspaceName),
       `${greetingWord()}, ${firstName}`,
-      `Here's what's happening in ${isOrg ? workspaceName : 'your workspace'} today.`,
+      tr('Here\'s what\'s happening in {0} today.', isOrg ? workspaceName : tr('your workspace')),
       headerActions
     );
 
     const kpis = [
       kpiCard(
-        'Team members',
+        tr('Team members'),
         String(dash.team.total),
-        `${dash.team.active} active · ${dash.team.pending} onboarding or invited`,
+        tr('{0} active · {1} onboarding or invited', dash.team.active, dash.team.pending),
         'personnel',
         'blue'
       ),
       kpiCard(
-        'Training completion',
+        tr('Training completion'),
         `${dash.training.pct}%`,
         dash.training.assigned > 0
-          ? `${dash.training.completed} of ${dash.training.assigned} assigned modules completed`
-          : 'No published assignments yet',
+          ? tr('{0} of {1} assigned modules completed', dash.training.completed, dash.training.assigned)
+          : tr('No published assignments yet'),
         'training',
         'yellow'
       ),
       kpiCard(
-        'Open tasks',
+        tr('Open tasks'),
         String(dash.tasks.open),
         dash.tasks.total > 0
-          ? `${dash.tasks.done} of ${dash.tasks.total} tasks completed`
-          : 'No tasks created yet',
+          ? tr('{0} of {1} tasks completed', dash.tasks.done, dash.tasks.total)
+          : tr('No tasks created yet'),
         'workload',
         'red'
       ),
       kpiCard(
-        'Upcoming events',
+        tr('Upcoming events'),
         String(dash.events.upcomingCount),
         dash.events.next
-          ? `Next: ${dash.events.next.title} · ${fmtShort(dash.events.next.date)}`
-          : 'Nothing scheduled yet',
+          ? tr('Next: {0} · {1}', dash.events.next.title, fmtShort(dash.events.next.date))
+          : tr('Nothing scheduled yet'),
         'calendar',
         'blue'
       )
     ].join('');
 
     const trainingHint = dash.training.assigned > 0
-      ? `${dash.training.completed} of ${dash.training.assigned} assigned modules completed across ${dash.training.published} published module${dash.training.published === 1 ? '' : 's'}.`
-      : 'No published training has been assigned yet. Assigned modules will be tracked here.';
+      ? tr('{0} of {1} assigned modules completed across {2}.', dash.training.completed, dash.training.assigned, dash.training.published === 1 ? tr('{0} published module', dash.training.published) : tr('{0} published modules', dash.training.published))
+      : tr('No published training has been assigned yet. Assigned modules will be tracked here.');
     const taskHint = dash.tasks.total > 0
-      ? `${dash.tasks.done} of ${dash.tasks.total} tasks completed.`
-      : 'No tasks have been created for this workspace yet.';
+      ? tr('{0} of {1} tasks completed.', dash.tasks.done, dash.tasks.total)
+      : tr('No tasks have been created for this workspace yet.');
 
     const overviewCard = `
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Workspace overview</h3>
-            <p>${isDemo ? 'Computed from the bundled sample workspace' : 'Live totals from your Firestore workspace'}</p>
+            <h3>${tr('Workspace overview')}</h3>
+            <p>${isDemo ? tr('Computed from the bundled sample workspace') : tr('Live totals from your Firestore workspace')}</p>
           </div>
         </div>
         <div class="ah-progress-block">
-          <div class="ah-progress-top"><span>Training completion</span><strong>${dash.training.pct}%</strong></div>
+          <div class="ah-progress-top"><span>${tr('Training completion')}</span><strong>${dash.training.pct}%</strong></div>
           <div class="progress ${dash.training.pct === 100 ? 'success' : ''}"><span style="width:${dash.training.pct}%"></span></div>
           <div class="ah-progress-hint">${esc(trainingHint)}</div>
         </div>
         <div class="ah-progress-block">
-          <div class="ah-progress-top"><span>Task completion</span><strong>${dash.tasks.pct}%</strong></div>
+          <div class="ah-progress-top"><span>${tr('Task completion')}</span><strong>${dash.tasks.pct}%</strong></div>
           <div class="progress yellow"><span style="width:${dash.tasks.pct}%"></span></div>
           <div class="ah-progress-hint">${esc(taskHint)}</div>
         </div>
         <div class="ah-mini-grid">
-          <div class="ah-mini"><span>Published modules</span><strong>${dash.training.published}</strong></div>
-          <div class="ah-mini"><span>Draft modules</span><strong>${dash.training.drafts}</strong></div>
-          <div class="ah-mini"><span>Workspace memberships</span><strong>${dash.team.memberships}</strong></div>
+          <div class="ah-mini"><span>${tr('Published modules')}</span><strong>${dash.training.published}</strong></div>
+          <div class="ah-mini"><span>${tr('Draft modules')}</span><strong>${dash.training.drafts}</strong></div>
+          <div class="ah-mini"><span>${tr('Workspace memberships')}</span><strong>${dash.team.memberships}</strong></div>
         </div>
       </section>
     `;
 
     const shortcuts = [
-      { route: 'personnel', icon: 'personnel', tone: 'blue', title: 'Members', desc: 'Member directory & roles' },
-      { route: 'training', icon: 'training', tone: 'yellow', title: 'Training', desc: 'Modules & assignments' },
-      { route: 'templates', icon: 'templates', tone: 'red', title: 'Templates', desc: 'Reusable learning modules' },
-      { route: 'calendar', icon: 'calendar', tone: 'blue', title: 'Calendar', desc: 'Events & schedule' },
-      { route: 'workload', icon: 'workload', tone: 'yellow', title: 'Workload', desc: 'Tasks & priorities' },
-      { route: 'metrics', icon: 'metrics', tone: 'red', title: 'Business Metrics', desc: 'Monitor performance' }
+      { route: 'personnel', icon: 'personnel', tone: 'blue', title: tr('Members'), desc: tr('Member directory & roles') },
+      { route: 'training', icon: 'training', tone: 'yellow', title: tr('Training'), desc: tr('Modules & assignments') },
+      { route: 'templates', icon: 'templates', tone: 'red', title: tr('Templates'), desc: tr('Reusable learning modules') },
+      { route: 'calendar', icon: 'calendar', tone: 'blue', title: tr('Calendar'), desc: tr('Events & schedule') },
+      { route: 'workload', icon: 'workload', tone: 'yellow', title: tr('Workload'), desc: tr('Tasks & priorities') },
+      { route: 'metrics', icon: 'metrics', tone: 'red', title: tr('Business Metrics'), desc: tr('Monitor performance') }
     ];
 
     const shortcutsCard = `
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Quick actions</h3>
-            <p>Jump into a Worksemble module</p>
+            <h3>${tr('Quick actions')}</h3>
+            <p>${tr('Jump into a Worksemble module')}</p>
           </div>
         </div>
         <div class="ah-shortcut-grid">
@@ -320,7 +321,7 @@ window.Worksemble.CloudPages = (() => {
             </button>
           `).join('')}
         </div>
-        ${state.cloudMode ? `<div class="ah-module-note">${icon('shield', 14)} <span>All modules — Growth, Templates, Training, Members, Chatroom, Space, Calendar, Events, Workload, Business Metrics, Reporting and Notifications — read and write live Firestore data for this workspace.</span></div>` : ''}
+        ${state.cloudMode ? `<div class="ah-module-note">${icon('shield', 14)} <span>${tr('All modules — Growth, Templates, Training, Members, Chatroom, Space, Calendar, Events, Workload, Business Metrics, Reporting and Notifications — read and write live Firestore data for this workspace.')}</span></div>` : ''}
       </section>
     `;
 
@@ -328,8 +329,8 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Recent activity</h3>
-            <p>Cross-module workspace history</p>
+            <h3>${tr('Recent activity')}</h3>
+            <p>${tr('Cross-module workspace history')}</p>
           </div>
         </div>
         ${dash.recentActivity.length ? `
@@ -338,13 +339,13 @@ window.Worksemble.CloudPages = (() => {
               <div class="ah-activity-item">
                 <span class="ah-activity-icon">${icon(ACTIVITY_ICONS[a.type] || 'clock', 15)}</span>
                 <div class="ah-activity-body">
-                  <strong>${esc(a.text)}</strong>
+                  <strong>${esc(trs(a.text))}</strong>
                   <small>${esc([a.empName, fmtShort(a.date)].filter(Boolean).join(' · '))}</small>
                 </div>
               </div>
             `).join('')}
           </div>
-        ` : emptyState('clock', 'No activity yet', 'Training completions, task updates and team changes will appear here as your workspace is used.')}
+        ` : emptyState('clock', tr('No activity yet'), tr('Training completions, task updates and team changes will appear here as your workspace is used.'))}
       </section>
     `;
 
@@ -352,17 +353,17 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Workspace profile</h3>
-            <p>${isDemo ? 'Sample organization details' : 'Your signup details, stored in Firebase'}</p>
+            <h3>${tr('Workspace profile')}</h3>
+            <p>${isDemo ? tr('Sample organization details') : tr('Your signup details, stored in Firebase')}</p>
           </div>
         </div>
         <div class="ah-detail-list">
-          <div><span>Workspace</span><strong>${esc(workspaceName)}</strong></div>
-          <div><span>Account type</span><span class="badge ${isOrg ? 'blue' : 'yellow'}">${esc(accountTypeLabel(accountType))}</span></div>
-          <div><span>Field / Industry</span><strong>${esc(org.industry || profile.field || '—')}</strong></div>
-          <div><span>Team size</span><strong>${esc(org.teamSize || profile.teamSize || '—')}</strong></div>
-          <div><span>Your role</span><strong>${esc(displayName)} · ${esc(roleLabel(role))}</strong></div>
-          ${state.cloudMode ? `<div><span>Workspace ID</span><code class="ah-code">${esc((state.cloud && state.cloud.orgId) || '—')}</code></div>` : ''}
+          <div><span>${tr('Workspace')}</span><strong>${esc(workspaceName)}</strong></div>
+          <div><span>${tr('Account type')}</span><span class="badge ${isOrg ? 'blue' : 'yellow'}">${esc(accountTypeLabel(accountType))}</span></div>
+          <div><span>${tr('Field / Industry')}</span><strong>${esc(trv(org.industry) || trv(profile.field) || '—')}</strong></div>
+          <div><span>${tr('Team size')}</span><strong>${esc(trv(org.teamSize) || trv(profile.teamSize) || '—')}</strong></div>
+          <div><span>${tr('Your role')}</span><strong>${esc(displayName)} · ${esc(roleLabel(role))}</strong></div>
+          ${state.cloudMode ? `<div><span>${tr('Workspace ID')}</span><code class="ah-code">${esc((state.cloud && state.cloud.orgId) || '—')}</code></div>` : ''}
         </div>
       </section>
     `;
@@ -371,8 +372,8 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Team by department</h3>
-            <p>${dash.team.total} team member${dash.team.total === 1 ? '' : 's'} in the directory</p>
+            <h3>${tr('Team by department')}</h3>
+            <p>${tr('{0} in the directory', dash.team.total === 1 ? tr('{0} team member', dash.team.total) : tr('{0} team members', dash.team.total))}</p>
           </div>
         </div>
         ${dash.departments.length ? `
@@ -384,7 +385,7 @@ window.Worksemble.CloudPages = (() => {
               </div>
             `).join('')}
           </div>
-        ` : emptyState('personnel', 'No team members yet', 'People added to this workspace will be grouped by department here.')}
+        ` : emptyState('personnel', tr('No team members yet'), tr('People added to this workspace will be grouped by department here.'))}
       </section>
     `;
 
@@ -392,8 +393,8 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Upcoming schedule</h3>
-            <p>Next events from the workspace calendar</p>
+            <h3>${tr('Upcoming schedule')}</h3>
+            <p>${tr('Next events from the workspace calendar')}</p>
           </div>
         </div>
         ${dash.events.upcoming.length ? `
@@ -403,12 +404,12 @@ window.Worksemble.CloudPages = (() => {
                 <span class="ah-event-date">${esc(fmtShort(ev.date))}</span>
                 <div class="ah-event-body">
                   <strong>${esc(ev.title)}</strong>
-                  <small>${esc([ev.start ? `${ev.start}${ev.end ? '–' + ev.end : ''}` : '', ev.location].filter(Boolean).join(' · ') || 'All day')}</small>
+                  <small>${esc([ev.start ? `${ev.start}${ev.end ? '–' + ev.end : ''}` : '', ev.location].filter(Boolean).join(' · ') || tr('All day'))}</small>
                 </div>
               </div>
             `).join('')}
           </div>
-        ` : emptyState('calendar', 'No upcoming events', 'Scheduled events will appear here with their date, time and location.')}
+        ` : emptyState('calendar', tr('No upcoming events'), tr('Scheduled events will appear here with their date, time and location.'))}
       </section>
     `;
 
@@ -416,8 +417,8 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Latest notices</h3>
-            <p>Recent workspace notifications</p>
+            <h3>${tr('Latest notices')}</h3>
+            <p>${tr('Recent workspace notifications')}</p>
           </div>
         </div>
         ${dash.recentNotifications.length ? `
@@ -425,15 +426,15 @@ window.Worksemble.CloudPages = (() => {
             ${dash.recentNotifications.map(n => `
               <div class="ah-notice-item">
                 <div class="ah-notice-top">
-                  <span class="badge blue">${esc(n.category)}</span>
-                  <small>${esc(n.time || '')}</small>
+                  <span class="badge blue">${esc(trv(n.category))}</span>
+                  <small>${esc(trs(n.time || ''))}</small>
                 </div>
-                <strong>${esc(n.title)}</strong>
-                ${n.detail ? `<small>${esc(n.detail)}</small>` : ''}
+                <strong>${esc(trs(n.title))}</strong>
+                ${n.detail ? `<small>${esc(trs(n.detail))}</small>` : ''}
               </div>
             `).join('')}
           </div>
-        ` : emptyState('notifications', 'No notifications yet', 'Workspace notices and reminders will be listed here.')}
+        ` : emptyState('notifications', tr('No notifications yet'), tr('Workspace notices and reminders will be listed here.'))}
       </section>
     `;
 
@@ -442,7 +443,7 @@ window.Worksemble.CloudPages = (() => {
       ${isDemo ? `
         <div class="callout yellow" style="margin-bottom:16px">
           ${icon('shield', 16)}
-          <div><strong>Sample data preview.</strong> This dashboard is computed from the bundled Northline Group demo state. In the Firebase-connected build, Admin Home shows your organization's real Firestore data.</div>
+          <div><strong>${tr('Sample data preview.')}</strong> ${tr('This dashboard is computed from the bundled Northline Group demo state. In the Firebase-connected build, Admin Home shows your organization\'s real Firestore data.')}</div>
         </div>
       ` : ''}
       <div class="grid-4">${kpis}</div>
@@ -473,12 +474,12 @@ window.Worksemble.CloudPages = (() => {
       <div class="verify-banner" role="status">
         <span class="verify-icon">${icon('shield', 18)}</span>
         <div class="grow">
-          <strong>Verify your email address</strong>
-          <span>We sent a verification link to <b>${esc(email)}</b>. Your workspace is active now; verifying unlocks invitation features.</span>
+          <strong>${tr('Verify your email address')}</strong>
+          <span>${tr('We sent a verification link to')} <b>${esc(email)}</b>${tr('. You can already use your workspace.')}</span>
         </div>
         <div class="row wrap">
-          <button type="button" class="btn sm secondary" data-action="resend-verification">${icon('send', 14)} Resend email</button>
-          <button type="button" class="btn sm ghost" data-action="dismiss-verification">Dismiss</button>
+          <button type="button" class="btn sm secondary" data-action="resend-verification">${icon('send', 14)} ${tr('Resend email')}</button>
+          <button type="button" class="btn sm ghost" data-action="dismiss-verification">${tr('Dismiss')}</button>
         </div>
       </div>
     `;
@@ -510,18 +511,18 @@ window.Worksemble.CloudPages = (() => {
     if (!state.cloudMode || !['admin_home', 'employee_hub'].includes(state.route)) return '';
     const { percent, complete, missing } = profileCompletion(state.cloud.profile);
     if (complete || profileBannerSnoozed(state)) return '';
-    const preview = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` and ${missing.length - 3} more` : '');
+    const preview = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` ${tr('and {0} more', missing.length - 3)}` : '');
     return `
-      <section class="verify-banner profile-banner" aria-label="Profile completion">
+      <section class="verify-banner profile-banner" aria-label="${tr('Profile completion')}">
         <span class="verify-icon">${icon('profile', 18)}</span>
         <div class="grow">
-          <strong>Your profile is ${percent}% complete</strong>
-          <span>Still to add: ${esc(preview)}. You can fill these in any time and save as you go.</span>
-          <div class="progress" role="progressbar" aria-label="Profile completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>
+          <strong>${tr('Your profile is {0}% complete', percent)}</strong>
+          <span>${tr('Still to add: {0}. You can fill these in any time and save as you go.', esc(preview))}</span>
+          <div class="progress" role="progressbar" aria-label="${tr('Profile completion')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>
         </div>
         <div class="row wrap">
-          <button type="button" class="btn sm" data-action="complete-profile">Complete profile</button>
-          <button type="button" class="btn sm ghost" data-action="dismiss-profile-banner">Dismiss</button>
+          <button type="button" class="btn sm" data-action="complete-profile">${tr('Complete profile')}</button>
+          <button type="button" class="btn sm ghost" data-action="dismiss-profile-banner">${tr('Dismiss')}</button>
         </div>
       </section>
     `;
@@ -534,28 +535,28 @@ window.Worksemble.CloudPages = (() => {
     const trainings = Object.entries(progress)
       .filter(([, record]) => record && record.completed)
       .map(([id, record]) => ({
-        title: (state.trainings.find(t => t.id === id) || {}).title || 'Archived training',
-        meta: record.completedAt ? fmtLong(record.completedAt) : 'Completed'
+        title: (state.trainings.find(t => t.id === id) || {}).title || tr('Archived training'),
+        meta: record.completedAt ? fmtLong(record.completedAt) : tr('Completed')
       }));
     const tasks = (state.tasks || [])
       .filter(t => empId && t.assigneeId === empId && t.status === 'done')
-      .map(t => ({ title: t.title, meta: t.completedAt ? fmtLong(t.completedAt) : 'Done' }));
+      .map(t => ({ title: t.title, meta: t.completedAt ? fmtLong(t.completedAt) : tr('Done') }));
     const projects = (state.projects || [])
       .filter(project => empId && (project.memberEmployeeIds || []).includes(empId))
-      .map(project => ({ title: project.name, meta: (project.memberRoles || {})[empId] || 'Viewer' }));
+      .map(project => ({ title: project.name, meta: trv((project.memberRoles || {})[empId] || 'Viewer') }));
     const group = (title, items, empty) => `
       <h4 class="record-title">${title} <span>${items.length}</span></h4>
       ${items.length
         ? items.slice(0, 5).map(item => `<div class="list-row"><span>${esc(item.title)}</span><strong>${esc(item.meta)}</strong></div>`).join('')
-          + (items.length > 5 ? `<p class="record-empty">and ${items.length - 5} more</p>` : '')
+          + (items.length > 5 ? `<p class="record-empty">${tr('and {0} more', items.length - 5)}</p>` : '')
         : `<p class="record-empty">${empty}</p>`}
     `;
     return `
       <section class="card" id="profile-work-records">
-        <div class="card-head"><div><h3>Work record</h3><p>Updated automatically from this workspace</p></div></div>
-        ${group('Project roles', projects, 'You are not on a project yet.')}
-        ${group('Trainings completed', trainings, 'Completed trainings appear here.')}
-        ${group('Tasks completed', tasks, 'Finished tasks appear here.')}
+        <div class="card-head"><div><h3>${tr('Work record')}</h3><p>${tr('Updated automatically from this workspace')}</p></div></div>
+        ${group(tr('Project roles'), projects, tr('You are not on a project yet.'))}
+        ${group(tr('Trainings completed'), trainings, tr('Completed trainings appear here.'))}
+        ${group(tr('Tasks completed'), tasks, tr('Finished tasks appear here.'))}
       </section>
     `;
   }
@@ -576,15 +577,15 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Workspace</h3>
-            <p>Organization linked to this session</p>
+            <h3>${tr('Workspace')}</h3>
+            <p>${tr('Organization linked to this session')}</p>
           </div>
         </div>
-        <div class="list-row"><span>Name</span><strong>${esc(org.name || '—')}</strong></div>
-        <div class="list-row"><span>Account type</span><strong>${esc(accountTypeLabel(accountType))}</strong></div>
-        <div class="list-row"><span>Directory members</span><strong>${dash ? dash.team.total : (state.employees || []).length}</strong></div>
-        <div class="list-row"><span>Training completion</span><strong>${dash ? `${dash.training.pct}%` : '—'}</strong></div>
-        <div class="list-row"><span>Open tasks</span><strong>${dash ? dash.tasks.open : '—'}</strong></div>
+        <div class="list-row"><span>${tr('Name')}</span><strong>${esc(org.name || '—')}</strong></div>
+        <div class="list-row"><span>${tr('Account type')}</span><strong>${esc(accountTypeLabel(accountType))}</strong></div>
+        <div class="list-row"><span>${tr('Directory members')}</span><strong>${dash ? dash.team.total : (state.employees || []).length}</strong></div>
+        <div class="list-row"><span>${tr('Training completion')}</span><strong>${dash ? `${dash.training.pct}%` : '—'}</strong></div>
+        <div class="list-row"><span>${tr('Open tasks')}</span><strong>${dash ? dash.tasks.open : '—'}</strong></div>
       </section>
     `;
 
@@ -592,15 +593,16 @@ window.Worksemble.CloudPages = (() => {
       <section class="card">
         <div class="card-head">
           <div>
-            <h3>Session &amp; security</h3>
-            <p>Account access and live data</p>
+            <h3>${tr('Session &amp; security')}</h3>
+            <p>${tr('Account access and live data')}</p>
           </div>
         </div>
         <div class="stack" style="gap:10px">
-          <button type="button" class="btn secondary full" data-action="refresh-workspace">${icon('rotate', 15)} Refresh workspace data</button>
-          ${!verified ? `<button type="button" class="btn secondary full" data-action="resend-verification">${icon('send', 15)} Resend verification email</button>` : ''}
-          <button type="button" class="btn secondary full" data-route="settings">${icon('settings', 15)} Open Settings</button>
-          <button type="button" class="btn danger full" data-action="sign-out">${icon('logout', 15)} Sign out</button>
+          <button type="button" class="btn secondary full" data-action="open-workspaces">${icon('building', 15)} ${tr('Your workspaces')}</button>
+          <button type="button" class="btn secondary full" data-action="refresh-workspace">${icon('rotate', 15)} ${tr('Refresh workspace data')}</button>
+          ${!verified ? `<button type="button" class="btn secondary full" data-action="resend-verification">${icon('send', 15)} ${tr('Resend verification email')}</button>` : ''}
+          <button type="button" class="btn secondary full" data-route="settings">${icon('settings', 15)} ${tr('Open Settings')}</button>
+          <button type="button" class="btn danger full" data-action="sign-out">${icon('logout', 15)} ${tr('Sign out')}</button>
         </div>
       </section>
     `;
@@ -641,8 +643,8 @@ window.Worksemble.CloudPages = (() => {
       <div class="field-block">
         <label class="field-label" for="${id}">${label}</label>
         <select id="${id}" name="${name}" class="field">
-          <option value="">Not specified</option>
-          ${options.map(o => `<option value="${esc(o)}" ${o === current ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+          <option value="">${tr('Not specified')}</option>
+          ${options.map(o => `<option value="${esc(o)}" ${o === current ? 'selected' : ''}>${esc(trv(o))}</option>`).join('')}
         </select>
       </div>
     `;
@@ -652,7 +654,7 @@ window.Worksemble.CloudPages = (() => {
         <section class="card profile-section" aria-labelledby="prof-sec-${key}">
           <div class="card-head">
             <div><h3 id="prof-sec-${key}">${title}</h3><p>${subtitle}</p></div>
-            <span class="badge ${done === total ? 'success' : 'yellow'}">${done} of ${total}</span>
+            <span class="badge ${done === total ? 'success' : 'yellow'}">${tr('{0} of {1}', done, total)}</span>
           </div>
           ${body}
         </section>
@@ -664,105 +666,105 @@ window.Worksemble.CloudPages = (() => {
         <section class="card">
           <div class="card-head">
             <div>
-              <h3>Edit profile</h3>
-              <p>${completion.complete ? 'Your profile is complete.' : `Still to add: ${esc(completion.missing.join(', '))}`}</p>
+              <h3>${tr('Edit profile')}</h3>
+              <p>${completion.complete ? tr('Your profile is complete.') : tr('Still to add: {0}', esc(completion.missing.join(', ')))}</p>
             </div>
-            <span class="badge ${completion.complete ? 'success' : 'yellow'}">${completion.percent}% complete</span>
+            <span class="badge ${completion.complete ? 'success' : 'yellow'}">${tr('{0}% complete', completion.percent)}</span>
           </div>
           <div class="progress ${completion.complete ? 'success' : ''}"><span style="width:${completion.percent}%"></span></div>
-          <p class="form-hint">Your workspace can see your name, work email, department, picture, skills and certifications. Everything else here is private to you.</p>
+          <p class="form-hint">${tr('Your workspace can see your name, work email, department, picture, skills and certifications. Everything else here is private to you.')}</p>
         </section>
 
-        ${section('personal', 'Personal information', 'Your account details and a little about you', `
+        ${section('personal', tr('Personal information'), tr('Your account details and a little about you'), `
           <div class="field-block profile-photo">
             <span id="prof-photo-preview">${avatar(person, 72)}</span>
             <div>
-              <span class="field-label">Profile picture</span>
+              <span class="field-label">${tr('Profile picture')}</span>
               <div class="row wrap">
-                <label class="btn secondary sm" for="prof-photo-file">Choose picture</label>
-                <input id="prof-photo-file" type="file" accept="image/jpeg,image/png,image/webp" class="visually-hidden" aria-label="Choose a profile picture">
-                <button type="button" class="btn ghost sm" data-action="profile-photo-remove" ${p.photoURL ? '' : 'hidden'}>Remove</button>
+                <label class="btn secondary sm" for="prof-photo-file">${tr('Choose picture')}</label>
+                <input id="prof-photo-file" type="file" accept="image/jpeg,image/png,image/webp" class="visually-hidden" aria-label="${tr('Choose a profile picture')}">
+                <button type="button" class="btn ghost sm" data-action="profile-photo-remove" ${p.photoURL ? '' : 'hidden'}>${tr('Remove')}</button>
               </div>
-              <div class="form-hint">JPG, PNG or WebP. Cropped to a square.</div>
+              <div class="form-hint">${tr('JPG, PNG or WebP. Cropped to a square.')}</div>
             </div>
             <input type="hidden" id="prof-photo" name="photoURL" value="${esc(p.photoURL || '')}">
           </div>
           <div class="grid-2">
-            ${input('prof-first', 'firstName', 'First name', { max: 60, required: true })}
-            ${input('prof-last', 'lastName', 'Last name', { max: 60, required: true })}
-            ${input('prof-username', 'username', 'Username', { max: 40, required: true, hint: USERNAME_HINT })}
-            ${input('prof-birth', 'birthDate', 'Date of birth', { type: 'date', required: true })}
-            ${select('prof-gender', 'gender', 'Gender', Catalog.GENDERS, p.gender)}
+            ${input('prof-first', 'firstName', tr('First name'), { max: 60, required: true })}
+            ${input('prof-last', 'lastName', tr('Last name'), { max: 60, required: true })}
+            ${input('prof-username', 'username', tr('Username'), { max: 40, required: true, hint: USERNAME_HINT })}
+            ${input('prof-birth', 'birthDate', tr('Date of birth'), { type: 'date', required: true })}
+            ${select('prof-gender', 'gender', tr('Gender'), Catalog.GENDERS, p.gender)}
             <div class="field-block">
-              <label class="field-label" for="prof-nationality">Nationality</label>
+              <label class="field-label" for="prof-nationality">${tr('Nationality')}</label>
               <select id="prof-nationality" name="nationality" class="field">
-                <option value="">Not specified</option>
-                ${nationalityList.map(n => `<option value="${esc(n)}" ${n === currentNationality ? 'selected' : ''}>${esc(n)}</option>`).join('')}
-                <option value="__other__" ${nationalityIsCustom ? 'selected' : ''}>Other (specify)</option>
+                <option value="">${tr('Not specified')}</option>
+                ${nationalityList.map(n => `<option value="${esc(n)}" ${n === currentNationality ? 'selected' : ''}>${esc(trv(n))}</option>`).join('')}
+                <option value="__other__" ${nationalityIsCustom ? 'selected' : ''}>${tr('Other (specify)')}</option>
               </select>
               <div id="prof-nationality-other-wrap" style="margin-top:8px;${nationalityIsCustom ? '' : 'display:none'}">
-                <input id="prof-nationality-other" name="nationalityOther" class="field" maxlength="80" placeholder="Enter your nationality" value="${esc(nationalityIsCustom ? currentNationality : '')}" aria-label="Specify nationality">
+                <input id="prof-nationality-other" name="nationalityOther" class="field" maxlength="80" placeholder="${tr('Enter your nationality')}" value="${esc(nationalityIsCustom ? currentNationality : '')}" aria-label="${tr('Specify nationality')}">
               </div>
             </div>
-            ${input('prof-city', 'city', 'City of residence', { max: 80 })}
+            ${input('prof-city', 'city', tr('City of residence'), { max: 80 })}
           </div>
         `)}
 
-        ${section('professional', 'Professional information', 'What you do', `
+        ${section('professional', tr('Professional information'), tr('What you do'), `
           <div class="grid-2">
-            ${input('prof-title', 'professionalTitle', 'Professional title', { max: 100, placeholder: 'e.g. Marketing Specialist' })}
-            ${input('prof-field', 'professionalField', 'Professional field', { max: 100, placeholder: 'e.g. Finance' })}
-            ${select('prof-industry', 'field', 'Industry', industryOptions, currentIndustry)}
+            ${input('prof-title', 'professionalTitle', tr('Professional title'), { max: 100, placeholder: tr('e.g. Marketing Specialist') })}
+            ${input('prof-field', 'professionalField', tr('Professional field'), { max: 100, placeholder: tr('e.g. Finance') })}
+            ${select('prof-industry', 'field', tr('Industry'), industryOptions, currentIndustry)}
             <div class="field-block">
-              <label class="field-label" for="prof-department">Department at ${esc(org.name || 'your workspace')}</label>
+              <label class="field-label" for="prof-department">${tr('Department at {0}', esc(org.name || tr('your workspace')))}</label>
               ${isEmployee || !ownEmp
-                ? `<input id="prof-department" class="field" value="${esc(ownDepartment || 'Not assigned')}" disabled>
-                   <div class="form-hint">Assigned by your organization.</div>`
+                ? `<input id="prof-department" class="field" value="${esc(ownDepartment || tr('Not assigned'))}" disabled>
+                   <div class="form-hint">${tr('Assigned by your organization.')}</div>`
                 : `<select id="prof-department" name="department" class="field">
                      ${departments.map(d => `<option value="${esc(d)}" ${d === ownDepartment ? 'selected' : ''}>${esc(d)}</option>`).join('')}
                    </select>
-                   <div class="form-hint">Applies to this workspace only.</div>`}
+                   <div class="form-hint">${tr('Applies to this workspace only.')}</div>`}
             </div>
           </div>
         `)}
 
-        ${section('skills', 'Skills and certifications', 'Pick from the list or add your own', `
+        ${section('skills', tr('Skills and certifications'), tr('Pick from the list or add your own'), `
           ${window.Worksemble.UI.skillPills(Catalog.SKILLS, skillEntries.map(s => s.name))}
           <div class="field-block" style="margin-top:16px">
-            <label class="field-label" for="prof-certs">Certifications (one per line)</label>
+            <label class="field-label" for="prof-certs">${tr('Certifications (one per line)')}</label>
             <textarea id="prof-certs" name="certifications" class="field" style="min-height:72px">${esc(certificationLines.join('\n'))}</textarea>
           </div>
         `)}
 
-        ${section('education', 'Education', 'Your studies', `
+        ${section('education', tr('Education'), tr('Your studies'), `
           <div class="grid-2">
-            ${select('prof-edu', 'educationLevel', 'Highest education level', Catalog.EDUCATION_LEVELS, p.educationLevel)}
-            ${input('prof-degree', 'degree', 'Degree')}
-            ${input('prof-study', 'fieldOfStudy', 'Field of study')}
-            ${input('prof-spec', 'specialization', 'Specialization')}
+            ${select('prof-edu', 'educationLevel', tr('Highest education level'), Catalog.EDUCATION_LEVELS, p.educationLevel)}
+            ${input('prof-degree', 'degree', tr('Degree'))}
+            ${input('prof-study', 'fieldOfStudy', tr('Field of study'))}
+            ${input('prof-spec', 'specialization', tr('Specialization'))}
           </div>
         `)}
 
-        ${section('interests', 'Personal interests', 'What you enjoy outside work', `
+        ${section('interests', tr('Personal interests'), tr('What you enjoy outside work'), `
           <div class="field-block">
-            <label class="field-label" for="prof-interests">Interests (comma separated)</label>
-            <input id="prof-interests" name="interests" class="field" placeholder="e.g. Hiking, Photography" value="${esc(interestText)}">
+            <label class="field-label" for="prof-interests">${tr('Interests (comma separated)')}</label>
+            <input id="prof-interests" name="interests" class="field" placeholder="${tr('e.g. Hiking, Photography')}" value="${esc(interestText)}">
           </div>
         `)}
 
         <div class="profile-save-bar">
-          <button type="submit" class="btn">${icon('check', 14)} Save changes</button>
-          <span class="form-hint">You can leave optional fields blank and finish later.</span>
+          <button type="submit" class="btn">${icon('check', 14)} ${tr('Save changes')}</button>
+          <span class="form-hint">${tr('You can leave optional fields blank and finish later.')}</span>
         </div>
       </form>
     `;
 
     return `
       ${pageHeader(
-        'Account / Profile',
-        'My Profile',
-        'Your Worksemble account and workspace profile — loaded from Firebase.',
-        `<button type="button" class="btn secondary" data-route="${homeRoute}">${icon('home', 15)} ${isEmployee ? 'My Home' : 'Admin Home'}</button>`
+        tr('Account / Profile'),
+        tr('My Profile'),
+        tr('Your Worksemble account and workspace profile — loaded from Firebase.'),
+        `<button type="button" class="btn secondary" data-route="${homeRoute}">${icon('home', 15)} ${isEmployee ? tr('My Home') : tr('Admin Home')}</button>`
       )}
       <div class="split-main">
         <div class="stack">
@@ -773,21 +775,21 @@ window.Worksemble.CloudPages = (() => {
               <div class="row wrap" style="gap:6px">
                 <span class="badge blue">${esc(roleLabel(role))}</span>
                 <span class="badge ${accountType === 'individual' ? 'yellow' : 'blue'}">${esc(accountTypeLabel(accountType))}</span>
-                <span class="badge ${verified ? 'success' : 'red'}">${verified ? 'Email verified' : 'Email not verified'}</span>
+                <span class="badge ${verified ? 'success' : 'red'}">${verified ? tr('Email verified') : tr('Email not verified')}</span>
               </div>
-              <h2 style="margin:8px 0 3px;font-size:21px">${esc(p.displayName || 'Workspace member')}</h2>
-              <div style="color:var(--muted);font-size:13.5px">${esc(p.roleTitle || roleLabel(role))} · ${esc(org.name || 'Workspace')}</div>
+              <h2 style="margin:8px 0 3px;font-size:21px">${esc(p.displayName || tr('Workspace member'))}</h2>
+              <div style="color:var(--muted);font-size:13.5px">${esc(trv(p.roleTitle) || roleLabel(role))} · ${esc(org.name || tr('Workspace'))}</div>
             </div>
           </div>
           <div class="grid-2">
-            ${infoBox('Username', '@' + (p.username || '—'))}
-            ${infoBox('Email', p.email || '—')}
-            ${infoBox('Account type', accountTypeLabel(accountType))}
-            ${infoBox('Field / Industry', org.industry || p.field || '—')}
-            ${infoBox('Team size', org.teamSize || p.teamSize || '—')}
-            ${infoBox('Workspace role', roleLabel(role))}
-            ${infoBox('Member since', p.joinedAt ? fmtLong(p.joinedAt) : '—')}
-            ${infoBox('Workspace ID', (state.cloud && state.cloud.orgId) || '—')}
+            ${infoBox(tr('Username'), '@' + (p.username || '—'))}
+            ${infoBox(tr('Email'), p.email || '—')}
+            ${infoBox(tr('Account type'), accountTypeLabel(accountType))}
+            ${infoBox(tr('Field / Industry'), trv(org.industry || p.field) || '—')}
+            ${infoBox(tr('Team size'), trv(org.teamSize || p.teamSize) || '—')}
+            ${infoBox(tr('Workspace role'), roleLabel(role))}
+            ${infoBox(tr('Member since'), p.joinedAt ? fmtLong(p.joinedAt) : '—')}
+            ${infoBox(tr('Workspace ID'), (state.cloud && state.cloud.orgId) || '—')}
           </div>
         </section>
         ${detailsForm}
@@ -818,37 +820,35 @@ window.Worksemble.CloudPages = (() => {
       : fields;
     const notifPrefs = state.notifPrefs || {};
     const prefsList = [
-      ['trainingAssigned', 'Training Assignments & Deadlines'],
-      ['scheduleChanges', 'Calendar Events & Schedule Updates'],
-      ['taskDeadlines', 'Workload Task Reminders'],
-      ['spaceAnnouncements', 'Space Announcements']
+      ['trainingAssigned', tr('Training Assignments & Deadlines')],
+      ['scheduleChanges', tr('Calendar Events & Schedule Updates')],
+      ['taskDeadlines', tr('Workload Task Reminders')],
+      ['spaceAnnouncements', tr('Space Announcements')]
     ];
-    const languages = ['English (EN)', 'Greek (EL — Demo Label)'];
-    const currentLanguage = org.language || 'English (EN)';
 
     const orgFormCard = canEditOrg ? `
       <form id="settings-org-form" class="card">
         <div class="card-head">
-          <div><h3>Workspace details</h3><p>Edit your organization profile — saved to Cloud Firestore</p></div>
-          <span class="badge success">${icon('shield', 12)} Editable</span>
+          <div><h3>${tr('Workspace details')}</h3><p>${tr('Edit your organization profile — saved to Cloud Firestore')}</p></div>
+          <span class="badge success">${icon('shield', 12)} ${tr('Editable')}</span>
         </div>
         <div class="grid-2">
           <div class="field-block">
-            <label class="field-label" for="cloud-org-name">Workspace name</label>
+            <label class="field-label" for="cloud-org-name">${tr('Workspace name')}</label>
             <input id="cloud-org-name" name="name" class="field" required minlength="2" maxlength="100" value="${esc(org.name || '')}">
           </div>
           <div class="field-block">
-            <label class="field-label" for="cloud-org-industry">Field / Industry</label>
+            <label class="field-label" for="cloud-org-industry">${tr('Field / Industry')}</label>
             <select id="cloud-org-industry" name="industry" class="field">
-              ${industryOptions.map(ind => `<option value="${esc(ind)}" ${ind === currentIndustry ? 'selected' : ''}>${esc(ind)}</option>`).join('')}
+              ${industryOptions.map(ind => `<option value="${esc(ind)}" ${ind === currentIndustry ? 'selected' : ''}>${esc(trv(ind))}</option>`).join('')}
             </select>
           </div>
           <div class="field-block">
-            <label class="field-label" for="cloud-org-tz">Default timezone</label>
-            <input id="cloud-org-tz" name="timezone" class="field" maxlength="80" value="${esc(org.timezone || '')}" placeholder="e.g., Europe/Athens">
+            <label class="field-label" for="cloud-org-tz">${tr('Default timezone')}</label>
+            <input id="cloud-org-tz" name="timezone" class="field" maxlength="80" value="${esc(org.timezone || '')}" placeholder="${tr('e.g., Europe/Athens')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Account type &amp; workspace ID</label>
+            <label class="field-label">${tr('Account type &amp; workspace ID')}</label>
             <div class="field" style="display:flex;align-items:center;gap:8px;background:var(--bg)">
               <span class="badge ${accountType === 'individual' ? 'yellow' : 'blue'}">${esc(accountTypeLabel(accountType))}</span>
               <code class="ah-code">${esc((state.cloud && state.cloud.orgId) || '—')}</code>
@@ -856,25 +856,25 @@ window.Worksemble.CloudPages = (() => {
           </div>
         </div>
         <div class="row" style="margin-top:12px">
-          <button type="submit" class="btn">${icon('check', 14)} Save workspace details</button>
+          <button type="submit" class="btn">${icon('check', 14)} ${tr('Save workspace details')}</button>
         </div>
       </form>
     ` : `
       <section class="card">
         <div class="card-head">
-          <div><h3>Workspace details</h3><p>Stored in Cloud Firestore</p></div>
+          <div><h3>${tr('Workspace details')}</h3><p>${tr('Stored in Cloud Firestore')}</p></div>
         </div>
         <div class="grid-2">
-          ${infoBox('Workspace name', org.name || '—')}
-          ${infoBox('Account type', accountTypeLabel(accountType))}
-          ${infoBox('Field / Industry', currentIndustry || '—')}
-          ${infoBox('Team size', org.teamSize || p.teamSize || '—')}
-          ${infoBox('Your role', roleLabel(membershipRole))}
-          ${infoBox('Workspace ID', (state.cloud && state.cloud.orgId) || '—')}
+          ${infoBox(tr('Workspace name'), org.name || '—')}
+          ${infoBox(tr('Account type'), accountTypeLabel(accountType))}
+          ${infoBox(tr('Field / Industry'), trv(currentIndustry) || '—')}
+          ${infoBox(tr('Team size'), trv(org.teamSize || p.teamSize) || '—')}
+          ${infoBox(tr('Your role'), roleLabel(membershipRole))}
+          ${infoBox(tr('Workspace ID'), (state.cloud && state.cloud.orgId) || '—')}
         </div>
         <div class="ah-module-note" style="margin-top:14px">
           ${icon('shield', 14)}
-          <span>Workspace details, departments, teams and notification preferences can only be changed by a workspace owner or admin.</span>
+          <span>${tr('Workspace details, departments, teams and notification preferences can only be changed by a workspace owner or admin.')}</span>
         </div>
       </section>
     `;
@@ -882,19 +882,19 @@ window.Worksemble.CloudPages = (() => {
     const departmentsCard = `
       <section class="card">
         <div class="card-head">
-          <div><h3>Departments</h3><p>${depts.length} of 25 used${canEditOrg ? ' · stored on your workspace' : ''}</p></div>
+          <div><h3>${tr('Departments')}</h3><p>${tr('{0} of 25 used{1}', depts.length, canEditOrg ? ` · ${tr('stored on your workspace')}` : '')}</p></div>
         </div>
         <div class="filter-pills" style="margin-bottom:14px">
           ${depts.length
             ? depts.map(d => `<span class="badge blue">${esc(d)}</span>`).join('')
-            : '<span style="font-size:12.5px;color:var(--muted)">No departments saved yet.</span>'}
+            : `<span style="font-size:12.5px;color:var(--muted)">${tr('No departments saved yet.')}</span>`}
         </div>
         ${canEditOrg ? `
           <form id="settings-add-dept-form" class="row">
-            <input name="department" class="field" placeholder="New department name..." required maxlength="60" aria-label="New department name">
-            <button type="submit" class="btn sm" ${depts.length >= 25 ? 'disabled' : ''}>${icon('plus', 14)} Add</button>
+            <input name="department" class="field" placeholder="${tr('New department name...')}" required maxlength="60" aria-label="${tr('New department name')}">
+            <button type="submit" class="btn sm" ${depts.length >= 25 ? 'disabled' : ''}>${icon('plus', 14)} ${tr('Add')}</button>
           </form>
-          ${depts.length >= 25 ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">Maximum of 25 departments reached.</div>' : ''}
+          ${depts.length >= 25 ? `<div style="font-size:12px;color:var(--muted);margin-top:8px">${tr('Maximum of 25 departments reached.')}</div>` : ''}
         ` : ''}
       </section>
     `;
@@ -902,19 +902,19 @@ window.Worksemble.CloudPages = (() => {
     const teamsCard = `
       <section class="card">
         <div class="card-head">
-          <div><h3>Teams &amp; Sites</h3><p>${teams.length} of 30 used${canEditOrg ? ' · stored on your workspace' : ''}</p></div>
+          <div><h3>${tr('Teams &amp; Sites')}</h3><p>${tr('{0} of 30 used{1}', teams.length, canEditOrg ? ` · ${tr('stored on your workspace')}` : '')}</p></div>
         </div>
         <div class="filter-pills" style="margin-bottom:14px">
           ${teams.length
             ? teams.map(t => `<span class="badge yellow">${esc(t)}</span>`).join('')
-            : '<span style="font-size:12.5px;color:var(--muted)">No teams saved yet.</span>'}
+            : `<span style="font-size:12.5px;color:var(--muted)">${tr('No teams saved yet.')}</span>`}
         </div>
         ${canEditOrg ? `
           <form id="settings-add-team-form" class="row">
-            <input name="team" class="field" placeholder="New team or site name..." required maxlength="60" aria-label="New team name">
-            <button type="submit" class="btn sm" ${teams.length >= 30 ? 'disabled' : ''}>${icon('plus', 14)} Add</button>
+            <input name="team" class="field" placeholder="${tr('New team or site name...')}" required maxlength="60" aria-label="${tr('New team name')}">
+            <button type="submit" class="btn sm" ${teams.length >= 30 ? 'disabled' : ''}>${icon('plus', 14)} ${tr('Add')}</button>
           </form>
-          ${teams.length >= 30 ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">Maximum of 30 teams reached.</div>' : ''}
+          ${teams.length >= 30 ? `<div style="font-size:12px;color:var(--muted);margin-top:8px">${tr('Maximum of 30 teams reached.')}</div>` : ''}
         ` : ''}
       </section>
     `;
@@ -922,7 +922,7 @@ window.Worksemble.CloudPages = (() => {
     const preferencesCard = `
       <section class="card">
         <div class="card-head">
-          <div><h3>Notifications &amp; language</h3><p>${canEditOrg ? 'Workspace preferences saved to Firestore' : 'Workspace preferences (owner/admin only)'}</p></div>
+          <div><h3>${tr('Notifications &amp; language')}</h3><p>${canEditOrg ? tr('Workspace preferences saved to Firestore') : tr('Workspace preferences (owner/admin only)')}</p></div>
         </div>
         ${prefsList.map(([k, lbl]) => `
           <label class="list-row" style="cursor:${canEditOrg ? 'pointer' : 'default'}">
@@ -931,15 +931,10 @@ window.Worksemble.CloudPages = (() => {
           </label>
         `).join('')}
         <div class="list-row">
-          <div class="row-meta"><strong>Display language</strong><small>Workspace interface language</small></div>
-          ${canEditOrg
-            ? `<select class="field" style="max-width:220px" data-action="change-language" aria-label="Display language">
-                ${languages.map(l => `<option value="${esc(l)}" ${l === currentLanguage ? 'selected' : ''}>${esc(l)}</option>`).join('')}
-                ${languages.includes(currentLanguage) ? '' : `<option value="${esc(currentLanguage)}" selected>${esc(currentLanguage)}</option>`}
-              </select>`
-            : `<span class="badge blue">${esc(currentLanguage)}</span>`}
+          <div class="row-meta"><strong>${tr('Display language')}</strong><small>${tr('Only changes what you see on this device')}</small></div>
+          ${languagePicker('settings-language')}
         </div>
-        ${!canEditOrg ? '<div style="font-size:12px;color:var(--muted);margin-top:8px">Only workspace owners and admins can change notification preferences and language.</div>' : ''}
+        ${!canEditOrg ? `<div style="font-size:12px;color:var(--muted);margin-top:8px">${tr('Only workspace owners and admins can change notification preferences.')}</div>` : ''}
       </section>
     `;
 
@@ -947,51 +942,51 @@ window.Worksemble.CloudPages = (() => {
     const phaseCard = canEditOrg ? `
       <form id="settings-phase-form" class="card">
         <div class="card-head">
-          <div><h3>Phases &amp; levels</h3><p>Workspace phases start from your Team's creation date</p></div>
-          <span class="badge blue">${esc(phase.label)}</span>
+          <div><h3>${tr('Phases &amp; levels')}</h3><p>${tr('Workspace phases start from your Team\'s creation date')}</p></div>
+          <span class="badge blue">${tr('Phase {0}', phase.number)}</span>
         </div>
         <div class="list-row">
-          <span>Current phase window</span>
+          <span>${tr('Current phase window')}</span>
           <strong>${esc(phase.startsAt)} → ${esc(phase.endsAt)}</strong>
         </div>
         <div class="field-block">
-          <label class="field-label" for="cloud-phase-months">Phase length (months)</label>
+          <label class="field-label" for="cloud-phase-months">${tr('Phase length (months)')}</label>
           <input id="cloud-phase-months" name="phaseMonths" type="number" min="1" max="12" class="field" value="${phase.months}">
         </div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
-          Levels are per user: every member starts at Level 1 and earns points from completed trainings (10), completed tasks (5), acquired skills (15), completed goals (20) and certifications (20). 100 points = 1 level.
+          ${tr('Levels are per user: every member starts at Level 1 and earns points from completed trainings (10), completed tasks (5), acquired skills (15), completed goals (20) and certifications (20). 100 points = 1 level.')}
         </div>
-        <button type="submit" class="btn">${icon('check', 14)} Save phase length</button>
+        <button type="submit" class="btn">${icon('check', 14)} ${tr('Save phase length')}</button>
       </form>
     ` : '';
 
     return `
       ${pageHeader(
-        'Account / Settings',
-        'Workspace & Account Settings',
-        'Manage your appearance, workspace details, departments and notification preferences — stored live in Firebase.'
+        tr('Account / Settings'),
+        tr('Workspace & Account Settings'),
+        tr('Manage your appearance, workspace details, departments and notification preferences — stored live in Firebase.')
       )}
       <div class="split-main">
         <div class="stack">
           <section class="card">
             <div class="card-head">
-              <div><h3>Account &amp; security</h3><p>Managed by Firebase Authentication</p></div>
+              <div><h3>${tr('Account &amp; security')}</h3><p>${tr('Managed by Firebase Authentication')}</p></div>
             </div>
             <div class="list-row">
-              <div class="row-meta"><strong>Email address</strong><small>${esc(p.email || '—')}</small></div>
-              <span class="badge ${verified ? 'success' : 'red'}">${verified ? 'Verified' : 'Not verified'}</span>
+              <div class="row-meta"><strong>${tr('Email address')}</strong><small>${esc(p.email || '—')}</small></div>
+              <span class="badge ${verified ? 'success' : 'red'}">${verified ? tr('Verified') : tr('Not verified')}</span>
             </div>
             <div class="list-row">
-              <div class="row-meta"><strong>Username</strong><small>@${esc(p.username || '—')}</small></div>
+              <div class="row-meta"><strong>${tr('Username')}</strong><small>@${esc(p.username || '—')}</small></div>
             </div>
             <div class="list-row">
-              <div class="row-meta"><strong>Password</strong><small>Send a secure reset link to your email to change it.</small></div>
-              <button type="button" class="btn secondary sm" data-action="send-password-reset">${icon('send', 14)} Send reset email</button>
+              <div class="row-meta"><strong>${tr('Password')}</strong><small>${tr('Send a secure reset link to your email to change it.')}</small></div>
+              <button type="button" class="btn secondary sm" data-action="send-password-reset">${icon('send', 14)} ${tr('Send reset email')}</button>
             </div>
             ${!verified ? `
               <div class="list-row">
-                <div class="row-meta"><strong>Email verification</strong><small>Your workspace is active; verifying unlocks invitation features.</small></div>
-                <button type="button" class="btn secondary sm" data-action="resend-verification">${icon('send', 14)} Resend verification</button>
+                <div class="row-meta"><strong>${tr('Email verification')}</strong><small>${tr('You can already use your workspace. Verifying confirms the address is yours.')}</small></div>
+                <button type="button" class="btn secondary sm" data-action="resend-verification">${icon('send', 14)} ${tr('Resend verification')}</button>
               </div>
             ` : ''}
           </section>
@@ -1008,29 +1003,30 @@ window.Worksemble.CloudPages = (() => {
         <div class="stack">
           <section class="card">
             <div class="card-head">
-              <div><h3>Appearance</h3><p>Interface theme for this browser session</p></div>
+              <div><h3>${tr('Appearance')}</h3><p>${tr('Interface theme for this browser session')}</p></div>
             </div>
             <div class="list-row">
-              <div class="row-meta"><strong>Color theme</strong><small>Switch between Light and Dark interface</small></div>
+              <div class="row-meta"><strong>${tr('Color theme')}</strong><small>${tr('Switch between Light and Dark interface')}</small></div>
               <button type="button" class="btn secondary sm" data-action="toggle-theme">
-                ${icon(state.theme === 'dark' ? 'sun' : 'moon', 14)} ${state.theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
+                ${icon(state.theme === 'dark' ? 'sun' : 'moon', 14)} ${state.theme === 'dark' ? tr('Switch to Light') : tr('Switch to Dark')}
               </button>
             </div>
           </section>
           <section class="card">
             <div class="card-head">
-              <div><h3>Install the app</h3><p>Open Worksemble in its own window, like any other app</p></div>
+              <div><h3>${tr('Install the app')}</h3><p>${tr('Open Worksemble in its own window, like any other app')}</p></div>
             </div>
             ${window.Worksemble.PWA.slot('settings')}
           </section>
           ${preferencesCard}
           <section class="card">
             <div class="card-head">
-              <div><h3>Session</h3><p>Live workspace connection</p></div>
+              <div><h3>${tr('Session')}</h3><p>${tr('Live workspace connection')}</p></div>
             </div>
             <div class="stack" style="gap:10px">
-              <button type="button" class="btn secondary full" data-action="refresh-workspace">${icon('rotate', 15)} Refresh workspace data</button>
-              <button type="button" class="btn danger full" data-action="sign-out">${icon('logout', 15)} Sign out</button>
+              <button type="button" class="btn secondary full" data-action="open-workspaces">${icon('building', 15)} ${tr('Your workspaces')}</button>
+              <button type="button" class="btn secondary full" data-action="refresh-workspace">${icon('rotate', 15)} ${tr('Refresh workspace data')}</button>
+              <button type="button" class="btn danger full" data-action="sign-out">${icon('logout', 15)} ${tr('Sign out')}</button>
             </div>
           </section>
         </div>
@@ -1043,19 +1039,19 @@ window.Worksemble.CloudPages = (() => {
   /* ------------------------------------------------------------------ */
 
   function renderUnavailable(state, route) {
-    const meta = UI.ROUTE_TITLES[route] || { group: 'Workspace', label: 'Module' };
+    const meta = UI.ROUTE_TITLES[route] || { group: tr('Workspace'), label: tr('Module') };
     const isEmployee = state.role === 'employee';
     const homeRoute = isEmployee ? 'employee_hub' : 'admin_home';
     return `
-      ${pageHeader(meta.group, meta.label, 'Not connected to Firebase yet.')}
+      ${pageHeader(meta.group, meta.label, tr('Not connected to Firebase yet.'))}
       <div class="card">
         <div class="empty-state ah-unavailable">
           <span class="ah-empty-icon lg">${icon('lock', 24)}</span>
-          <strong>${esc(meta.label)} isn't live in this workspace yet</strong>
-          <span>Your account, profile and Admin Home are stored in Firebase, but this module hasn't been connected to your organization's live data yet. In live mode no sample data is shown here, so nothing on this screen is simulated.</span>
+          <strong>${tr('{0} isn\'t live in this workspace yet', esc(meta.label))}</strong>
+          <span>${tr('Your account, profile and Admin Home are stored in Firebase, but this module hasn\'t been connected to your organization\'s live data yet. In live mode no sample data is shown here, so nothing on this screen is simulated.')}</span>
           <div class="row wrap" style="justify-content:center;margin-top:6px">
-            <button type="button" class="btn" data-route="${homeRoute}">${icon('home', 15)} ${isEmployee ? 'Back to My Home' : 'Back to Admin Home'}</button>
-            <button type="button" class="btn secondary" data-route="profile">${icon('profile', 15)} View Profile</button>
+            <button type="button" class="btn" data-route="${homeRoute}">${icon('home', 15)} ${isEmployee ? tr('Back to My Home') : tr('Back to Admin Home')}</button>
+            <button type="button" class="btn secondary" data-route="profile">${icon('profile', 15)} ${tr('View Profile')}</button>
           </div>
         </div>
       </div>
@@ -1072,13 +1068,13 @@ window.Worksemble.CloudPages = (() => {
     const first = String(p.displayName || 'there').split(/\s+/)[0];
     return `
       ${pageHeader(
-        `${org.name || 'Workspace'} · Employee Workspace`,
-        `Welcome, ${first}`,
-        'You are signed in to your organization.'
+        tr('{0} · Employee Workspace', org.name || tr('Workspace')),
+        tr('Welcome, {0}', first),
+        tr('You are signed in to your organization.')
       )}
       <div class="card empty-state">
-        <strong>Employee Home is temporarily unavailable</strong>
-        <span>Refresh the page to reload your workspace modules.</span>
+        <strong>${tr('Employee Home is temporarily unavailable')}</strong>
+        <span>${tr('Refresh the page to reload your workspace modules.')}</span>
       </div>
     `;
   }

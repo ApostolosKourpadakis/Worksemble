@@ -1,4 +1,8 @@
 /* Worksemble Modal Dialogs & Mobile More Menu */
+import { tr, trv } from './i18n/i18n.ts';
+import { finishedModal } from './modules/look-view.ts';
+import { accessModal, requestModal, workspacesModal } from './cloud/joining-view.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.Modals = (() => {
@@ -14,7 +18,7 @@ window.Worksemble.Modals = (() => {
               <h2>${esc(title)}</h2>
               ${subtitle ? `<p>${esc(subtitle)}</p>` : ''}
             </div>
-            <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close modal">
+            <button type="button" class="icon-btn" data-action="close-modal" aria-label="${tr('Close modal')}">
               ${icon('close', 18)}
             </button>
           </div>
@@ -33,6 +37,10 @@ window.Worksemble.Modals = (() => {
 
     switch (m.type) {
       case 'search': return renderSearchModal(state);
+      case 'finished': return finishedModal(m);
+      case 'access': return accessModal(state, shell, m.id);
+      case 'join_request': return requestModal(state, shell, m.id);
+      case 'workspaces': return workspacesModal(state, shell);
       case 'add_person': return renderAddPersonModal(state);
       case 'person_profile': return renderPersonProfileModal(state, m.id);
       case 'preview_template': return renderTemplatePreviewModal(state, m.id);
@@ -62,33 +70,33 @@ window.Worksemble.Modals = (() => {
     const isEmployee = state.role === 'employee';
     const isCloud = !!state.cloudMode;
     const cloudProfile = (state.cloud && state.cloud.profile) || {};
-    const roleLabels = { owner: 'Owner', admin: 'Admin', manager: 'Manager', employee: 'Employee' };
+    const roleLabels = { owner: tr('Owner'), admin: tr('Admin'), manager: tr('Manager'), employee: tr('Employee') };
     const homeRoute = isEmployee ? 'employee_hub' : 'admin_home';
     return shell(
-      'Worksemble Navigation',
-      isEmployee ? 'Employee Workspace Menu' : 'All Platform Modules & Settings',
+      tr('Worksemble Navigation'),
+      isEmployee ? tr('Employee Workspace Menu') : tr('All Platform Modules & Settings'),
       `
         <div class="stack" style="gap:10px">
           ${isCloud ? `
             <div class="row between" style="padding:10px 12px;background:var(--bg);border-radius:10px;border:1px solid var(--border);gap:10px;flex-wrap:wrap">
               <div style="min-width:0">
-                <strong style="font-size:13px;display:block">${esc(cloudProfile.displayName || 'Workspace member')}</strong>
-                <span style="font-size:12px;color:var(--muted)">${esc(roleLabels[cloudProfile.role] || 'Member')} · Live workspace</span>
+                <strong style="font-size:13px;display:block">${esc(cloudProfile.displayName || tr('Workspace member'))}</strong>
+                <span style="font-size:12px;color:var(--muted)">${tr('{0} · Live workspace', esc(roleLabels[cloudProfile.role] || tr('Member')))}</span>
               </div>
-              <button type="button" class="btn danger sm" data-action="sign-out">${icon('logout', 14)} Sign out</button>
+              <button type="button" class="btn danger sm" data-action="sign-out">${icon('logout', 14)} ${tr('Sign out')}</button>
             </div>
           ` : `
             <div class="row between" style="padding:10px 12px;background:var(--bg);border-radius:10px;border:1px solid var(--border);gap:10px;flex-wrap:wrap">
-              <strong style="font-size:13px">Experience Mode <span style="font-weight:500;color:var(--muted);font-size:11px">(sample data)</span></strong>
+              <strong style="font-size:13px">${tr('Experience Mode')} <span style="font-weight:500;color:var(--muted);font-size:11px">${tr('(sample data)')}</span></strong>
               <div class="role-switcher">
-                <button type="button" class="${!isEmployee ? 'active' : ''}" data-action="switch-role" data-role="employer">Admin</button>
-                <button type="button" class="${isEmployee ? 'active' : ''}" data-action="switch-role" data-role="employee">Employee</button>
+                <button type="button" class="${!isEmployee ? 'active' : ''}" data-action="switch-role" data-role="employer">${tr('Admin')}</button>
+                <button type="button" class="${isEmployee ? 'active' : ''}" data-action="switch-role" data-role="employee">${tr('Employee')}</button>
               </div>
             </div>
           `}
 
           <button type="button" class="btn ${state.route === homeRoute ? '' : 'secondary'} sm" style="justify-content:flex-start" data-route="${homeRoute}">
-            ${icon('home', 15)} ${isEmployee ? 'My Home' : 'Admin Home'}
+            ${icon('home', 15)} ${isEmployee ? tr('My Home') : tr('Admin Home')}
           </button>
 
           ${UI.NAV_GROUPS.map(group => {
@@ -109,8 +117,8 @@ window.Worksemble.Modals = (() => {
           }).join('')}
 
           <div class="grid-2" style="gap:8px;padding-top:8px;border-top:1px solid var(--border)">
-            <button type="button" class="btn secondary sm" data-route="profile">${icon('profile', 15)} Profile</button>
-            <button type="button" class="btn secondary sm" data-route="settings">${icon('settings', 15)} Settings</button>
+            <button type="button" class="btn secondary sm" data-route="profile">${icon('profile', 15)} ${tr('Profile')}</button>
+            <button type="button" class="btn secondary sm" data-route="settings">${icon('settings', 15)} ${tr('Settings')}</button>
           </div>
         </div>
       `
@@ -125,26 +133,26 @@ window.Worksemble.Modals = (() => {
     const tasks = q ? state.tasks.filter(t => t.title.toLowerCase().includes(q)) : [];
 
     return shell(
-      'Global Search',
-      'Jump directly to personnel, training modules, events, or workload tasks.',
+      tr('Global Search'),
+      tr('Jump directly to personnel, training modules, events, or workload tasks.'),
       `
         <div class="field-block">
-          <input id="global-search-input" class="field" value="${esc(state.globalSearch || '')}" placeholder="Type a name, training title, event, or task..." autofocus>
+          <input id="global-search-input" class="field" value="${esc(state.globalSearch || '')}" placeholder="${tr('Type a name, training title, event, or task...')}" autofocus>
         </div>
         ${!q ? `
           <div class="empty-state" style="padding:22px 10px">
             ${icon('search', 24)}
-            <span>Start typing to search across all Worksemble modules.</span>
+            <span>${tr('Start typing to search across all Worksemble modules.')}</span>
           </div>
         ` : `
           <div class="stack" style="gap:12px">
             ${emps.length ? `
               <div>
-                <div class="field-label">Members</div>
+                <div class="field-label">${tr('Members')}</div>
                 ${emps.map(e => `
                   <button type="button" class="list-row" style="width:100%;border:0;background:transparent;text-align:left" data-action="open-person-profile" data-id="${e.id}">
-                    <div class="row">${avatar(e, 30)}<div><strong>${esc(e.name)}</strong><div style="font-size:12px;color:var(--muted)">${esc(e.title)}</div></div></div>
-                    <span class="badge blue">Profile</span>
+                    <div class="row">${avatar(e, 30)}<div><strong>${esc(e.name)}</strong><div style="font-size:12px;color:var(--muted)">${esc(trv(e.title))}</div></div></div>
+                    <span class="badge blue">${tr('Profile')}</span>
                   </button>
                 `).join('')}
               </div>
@@ -152,11 +160,11 @@ window.Worksemble.Modals = (() => {
 
             ${trainings.length ? `
               <div>
-                <div class="field-label">Training Modules</div>
+                <div class="field-label">${tr('Training Modules')}</div>
                 ${trainings.map(t => `
                   <button type="button" class="list-row" style="width:100%;border:0;background:transparent;text-align:left" data-action="start-training" data-id="${t.id}">
-                    <div><strong>${esc(t.title)}</strong><div style="font-size:12px;color:var(--muted)">${esc(t.category)} · ${t.blocks.length} blocks</div></div>
-                    <span class="badge yellow">Open</span>
+                    <div><strong>${esc(t.title)}</strong><div style="font-size:12px;color:var(--muted)">${tr('{0} · {1} blocks', esc(trv(t.category)), t.blocks.length)}</div></div>
+                    <span class="badge yellow">${tr('Open')}</span>
                   </button>
                 `).join('')}
               </div>
@@ -164,24 +172,24 @@ window.Worksemble.Modals = (() => {
 
             ${events.length || tasks.length ? `
               <div>
-                <div class="field-label">Schedule & Workload</div>
+                <div class="field-label">${tr('Schedule & Workload')}</div>
                 ${events.map(ev => `
                   <button type="button" class="list-row" style="width:100%;border:0;background:transparent;text-align:left" data-action="open-event-detail" data-id="${ev.id}">
-                    <div><strong>${esc(ev.title)}</strong><div style="font-size:12px;color:var(--muted)">Event · ${Store.formatShortDate(ev.date)}</div></div>
-                    <span class="badge blue">Event</span>
+                    <div><strong>${esc(ev.title)}</strong><div style="font-size:12px;color:var(--muted)">${tr('Event · {0}', Store.formatShortDate(ev.date))}</div></div>
+                    <span class="badge blue">${tr('Event')}</span>
                   </button>
                 `).join('')}
                 ${tasks.map(t => `
                   <button type="button" class="list-row" style="width:100%;border:0;background:transparent;text-align:left" data-route="workload">
-                    <div><strong>${esc(t.title)}</strong><div style="font-size:12px;color:var(--muted)">Task · Due ${Store.formatShortDate(t.deadline)}</div></div>
-                    <span class="badge red">Task</span>
+                    <div><strong>${esc(t.title)}</strong><div style="font-size:12px;color:var(--muted)">${tr('Task · Due {0}', Store.formatShortDate(t.deadline))}</div></div>
+                    <span class="badge red">${tr('Task')}</span>
                   </button>
                 `).join('')}
               </div>
             ` : ''}
 
             ${!emps.length && !trainings.length && !events.length && !tasks.length ? `
-              <div class="empty-state" style="padding:18px"><strong>No matching results for "${esc(q)}"</strong></div>
+              <div class="empty-state" style="padding:18px"><strong>${tr('No matching results for "{0}"', esc(q))}</strong></div>
             ` : ''}
           </div>
         `}
@@ -192,48 +200,48 @@ window.Worksemble.Modals = (() => {
 
   function renderAddPersonModal(state) {
     return shell(
-      'Add New Employee',
-      'Adds an employee across Members, Growth, Training assignments, and Schedule.',
+      tr('Add New Employee'),
+      tr('Adds an employee across Members, Growth, Training assignments, and Schedule.'),
       `
         <form id="modal-add-person-form">
           <div class="field-block">
-            <label class="field-label">Full Name</label>
-            <input name="name" class="field" placeholder="e.g., Jordan Patel" required>
+            <label class="field-label">${tr('Full Name')}</label>
+            <input name="name" class="field" placeholder="${tr('e.g., Jordan Patel')}" required>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Job Position</label>
-              <input name="title" class="field" placeholder="e.g., Operations Specialist" required>
+              <label class="field-label">${tr('Job Position')}</label>
+              <input name="title" class="field" placeholder="${tr('e.g., Operations Specialist')}" required>
             </div>
             <div class="field-block">
-              <label class="field-label">Department</label>
+              <label class="field-label">${tr('Department')}</label>
               <select name="department" class="field">
-                ${state.organization.departments.map(d => `<option>${esc(d)}</option>`).join('')}
+                ${state.organization.departments.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Team / Location</label>
+              <label class="field-label">${tr('Team / Location')}</label>
               <select name="team" class="field">
-                ${state.organization.teams.map(t => `<option>${esc(t)}</option>`).join('')}
+                ${state.organization.teams.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
               </select>
             </div>
             <div class="field-block">
-              <label class="field-label">Organizational Role</label>
+              <label class="field-label">${tr('Organizational Role')}</label>
               <select name="roleLevel" class="field">
-                <option>Employee</option>
-                <option>Team Lead</option>
+                <option value="Employee">${tr('Employee')}</option>
+                <option value="Team Lead">${tr('Team Lead')}</option>
               </select>
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Work Email</label>
-            <input name="email" type="email" class="field" placeholder="name@northline.demo" required>
+            <label class="field-label">${tr('Work Email')}</label>
+            <input name="email" type="email" class="field" placeholder="${tr('name@northline.demo')}" required>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('plus', 14)} Add Employee</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Add Employee')}</button>
           </div>
         </form>
       `
@@ -257,9 +265,9 @@ window.Worksemble.Modals = (() => {
           ${avatar(emp, 56)}
           <div class="grow">
             <div class="row wrap" style="gap:7px">
-              <span class="badge blue">${esc(emp.roleLevel)}</span>
+              <span class="badge blue">${esc(trv(emp.roleLevel))}</span>
               <span class="badge yellow">${esc(emp.team)}</span>
-              <span class="badge">${esc(emp.status)}</span>
+              <span class="badge">${esc(trv(emp.status))}</span>
             </div>
             <div style="font-size:12.5px;color:var(--muted);margin-top:6px">${esc(emp.email)} · ${esc(emp.phone)} · ${esc(emp.location)}</div>
           </div>
@@ -267,7 +275,7 @@ window.Worksemble.Modals = (() => {
 
         ${!isEmployee ? `
           <div class="field-block">
-            <label class="field-label">Skills (${displaySkills.length})</label>
+            <label class="field-label">${tr('Skills ({0})', displaySkills.length)}</label>
             ${displaySkills.length ? `
               <div class="stack" style="gap:7px">
                 ${displaySkills.map(sk => `
@@ -280,37 +288,37 @@ window.Worksemble.Modals = (() => {
                   </div>
                 `).join('')}
               </div>
-            ` : '<p style="color:var(--muted);font-size:12.5px;margin:0">No skills added to this profile yet.</p>'}
+            ` : `<p style="color:var(--muted);font-size:12.5px;margin:0">${tr('No skills added to this profile yet.')}</p>`}
           </div>
           <div class="grid-3" style="margin-bottom:16px">
             <div class="card compact">
-              <div style="font-size:11px;color:var(--muted)">Training Readiness</div>
+              <div style="font-size:11px;color:var(--muted)">${tr('Training Readiness')}</div>
               <strong style="font-size:20px">${prog.pct}%</strong>
-              <div style="font-size:11.5px;color:var(--muted)">${prog.completed}/${prog.total} modules</div>
+              <div style="font-size:11.5px;color:var(--muted)">${tr('{0}/{1} modules', prog.completed, prog.total)}</div>
             </div>
             <div class="card compact">
-              <div style="font-size:11px;color:var(--muted)">Open Tasks</div>
+              <div style="font-size:11px;color:var(--muted)">${tr('Open Tasks')}</div>
               <strong style="font-size:20px">${empTasks.length}</strong>
-              <div style="font-size:11.5px;color:var(--muted)">In Workload</div>
+              <div style="font-size:11.5px;color:var(--muted)">${tr('In Workload')}</div>
             </div>
             <div class="card compact">
-              <div style="font-size:11px;color:var(--muted)">Scheduled Events</div>
+              <div style="font-size:11px;color:var(--muted)">${tr('Scheduled Events')}</div>
               <strong style="font-size:20px">${empEvents.length}</strong>
-              <div style="font-size:11.5px;color:var(--muted)">Assigned</div>
+              <div style="font-size:11.5px;color:var(--muted)">${tr('Assigned')}</div>
             </div>
           </div>
         ` : `
           <div class="callout" style="margin-bottom:14px">
             ${icon('lock', 16)}
-            <span>Colleague directory view: individual training scores and HR notes are restricted to administrators.</span>
+            <span>${tr('Colleague directory view: individual training scores and HR notes are restricted to administrators.')}</span>
           </div>
         `}
 
         <div class="modal-foot">
-          <button type="button" class="btn secondary" data-action="close-modal">Close</button>
+          <button type="button" class="btn secondary" data-action="close-modal">${tr('Close')}</button>
           ${!isEmployee ? `
-            ${state.cloudMode ? '' : `<button type="button" class="btn yellow" data-action="preview-as-employee" data-id="${emp.id}">Switch to Employee View</button>`}
-            <button type="button" class="btn" data-action="open-growth-for-emp" data-id="${emp.id}">Open Growth Profile</button>
+            ${state.cloudMode ? '' : `<button type="button" class="btn yellow" data-action="preview-as-employee" data-id="${emp.id}">${tr('Switch to Employee View')}</button>`}
+            <button type="button" class="btn" data-action="open-growth-for-emp" data-id="${emp.id}">${tr('Open Growth Profile')}</button>
           ` : ''}
         </div>
       `,
@@ -325,13 +333,14 @@ window.Worksemble.Modals = (() => {
     const labelFor = type => (types.find(b => b.type === type) || { label: type }).label;
     return shell(
       tpl.title,
-      `${tpl.industry} · ${tpl.type} · ${tpl.durationMin} min`,
+      tr('{0} · {1} min', `${trv(tpl.industry)} · ${trv(tpl.type)}`, tpl.durationMin),
       `
         <p style="margin-top:0;color:var(--ink-2)">${esc(tpl.summary)}</p>
         <div class="stack" style="gap:9px;margin-top:14px">
           ${tpl.blocks.map((b, i) => {
             let detail = b.body || '';
-            if (b.type === 'quiz') detail = `${b.question}${(b.options || []).length ? ` — ${b.options.length} answer options` : ''}`;
+            if (['multi', 'match', 'order', 'typed', 'choice'].includes(b.type)) detail = b.question || '';
+            else if (b.type === 'quiz') detail = `${b.question}${(b.options || []).length ? ` ${tr('— {0} answer options', b.options.length)}` : ''}`;
             else if (b.items && b.items.length) detail = b.items.map(x => `• ${x}`).join('  ');
             return `
             <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg)">
@@ -345,10 +354,10 @@ window.Worksemble.Modals = (() => {
           }).join('')}
         </div>
         <div class="modal-foot">
-          <button type="button" class="btn secondary" data-action="close-modal">Close</button>
-          <button type="button" class="btn secondary" data-action="edit-template" data-id="${tpl.id}">${icon('edit', 14)} Edit Template</button>
-          <button type="button" class="btn yellow" data-action="open-assign-template" data-id="${tpl.id}">Assign to Team</button>
-          <button type="button" class="btn" data-action="duplicate-template" data-id="${tpl.id}">${icon('copy', 14)} Duplicate & Customize</button>
+          <button type="button" class="btn secondary" data-action="close-modal">${tr('Close')}</button>
+          <button type="button" class="btn secondary" data-action="edit-template" data-id="${tpl.id}">${icon('edit', 14)} ${tr('Edit Template')}</button>
+          <button type="button" class="btn yellow" data-action="open-assign-template" data-id="${tpl.id}">${tr('Assign to Team')}</button>
+          <button type="button" class="btn" data-action="duplicate-template" data-id="${tpl.id}">${icon('copy', 14)} ${tr('Duplicate & Customize')}</button>
         </div>
       `,
       true
@@ -375,19 +384,19 @@ window.Worksemble.Modals = (() => {
             </div>
           </div>
           <div class="row" style="gap:10px">
-            <small style="color:var(--muted)">${esc(when)}</small>
-            <span class="badge ${cls}">${status}</span>
+            <small style="color:var(--muted)">${esc(trv(when))}</small>
+            <span class="badge ${cls}">${trv(status)}</span>
           </div>
         </div>
       `;
     }).filter(Boolean);
     const done = trn.assignedTo.filter(eid => state.trainingProgress[eid]?.[trnId]?.completed).length;
     return shell(
-      `${trn.title} — Completion Roster`,
-      `${done} of ${trn.assignedTo.length} assigned employees completed · Due ${trn.dueDate ? Store.formatShortDate(trn.dueDate) : 'not set'}`,
+      tr('{0} — Completion Roster', trn.title),
+      tr('{0} of {1} assigned employees completed · Due {2}', done, trn.assignedTo.length, trn.dueDate ? Store.formatShortDate(trn.dueDate) : tr('not set')),
       rows.length
         ? `<div class="stack" style="gap:2px">${rows.join('')}</div>`
-        : `<div class="empty-state"><strong>No employees assigned yet</strong><span>Edit this module in the builder to assign it.</span></div>`,
+        : `<div class="empty-state"><strong>${tr('No employees assigned yet')}</strong><span>${tr('Edit this module in the builder to assign it.')}</span></div>`,
       true
     );
   }
@@ -396,34 +405,34 @@ window.Worksemble.Modals = (() => {
     const tpl = state.templates.find(t => t.id === tplId);
     if (!tpl) return '';
     return shell(
-      `Assign Template: ${tpl.title}`,
-      'Creates a published Training module from this template and notifies selected assignees.',
+      tr('Assign Template: {0}', tpl.title),
+      tr('Creates a published Training module from this template and notifies selected assignees.'),
       `
         <form id="modal-assign-template-form">
           <input type="hidden" name="templateId" value="${esc(tpl.id)}">
           <div class="field-block">
-            <label class="field-label">Published Module Title</label>
+            <label class="field-label">${tr('Published Module Title')}</label>
             <input name="title" class="field" value="${esc(tpl.title)}" required>
           </div>
           <div class="field-block">
-            <label class="field-label">Target Department</label>
+            <label class="field-label">${tr('Target Department')}</label>
             <select name="department" class="field">
-              <option>All Departments</option>
-              ${state.organization.departments.map(d => `<option>${esc(d)}</option>`).join('')}
+              <option value="All Departments">${tr('All Departments')}</option>
+              ${state.organization.departments.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
             </select>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Complete By (optional)</label>
+              <label class="field-label">${tr('Complete By (optional)')}</label>
               <input name="dueDate" type="date" class="field" value="${Store.shiftDate(7)}">
             </div>
             <div class="field-block">
-              <label class="field-label">Category</label>
+              <label class="field-label">${tr('Category')}</label>
               <input class="field" value="${esc(tpl.type)}" disabled>
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Select Assignees</label>
+            <label class="field-label">${tr('Select Assignees')}</label>
             <div style="max-height:170px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:10px">
               ${state.employees.map(e => `
                 <label class="checklist-item">
@@ -434,8 +443,8 @@ window.Worksemble.Modals = (() => {
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('send', 14)} Publish & Assign</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('send', 14)} ${tr('Publish & Assign')}</button>
           </div>
         </form>
       `
@@ -447,44 +456,44 @@ window.Worksemble.Modals = (() => {
     const Catalog = window.Worksemble.Catalog || { SKILLS: [], PROFESSIONAL_FIELDS: [] };
     const projects = state.projects || [];
     return shell(
-      'Add Development Goal',
-      emp ? `Assign a personal growth milestone for ${emp.name}` : '',
+      tr('Add Development Goal'),
+      emp ? tr('Assign a personal growth milestone for {0}', emp.name) : '',
       `
         <form id="modal-add-goal-form">
           <input type="hidden" name="empId" value="${esc(empId)}">
           <div class="field-block">
-            <label class="field-label">Goal Title</label>
-            <input name="title" class="field" placeholder="e.g., Complete Service Recovery workshop" required>
+            <label class="field-label">${tr('Goal Title')}</label>
+            <input name="title" class="field" placeholder="${tr('e.g., Complete Service Recovery workshop')}" required>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Target Date</label>
+              <label class="field-label">${tr('Target Date')}</label>
               <input name="due" type="date" class="field" value="${Store.shiftDate(14)}" required>
             </div>
             <div class="field-block">
-              <label class="field-label">Project (optional)</label>
+              <label class="field-label">${tr('Project (optional)')}</label>
               <select name="projectId" class="field">
-                <option value="">No project</option>
+                <option value="">${tr('No project')}</option>
                 ${projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Field</label>
+              <label class="field-label">${tr('Field')}</label>
               <select name="field" class="field">
-                <option value="">No field</option>
-                ${Catalog.PROFESSIONAL_FIELDS.map(fd => `<option value="${esc(fd)}">${esc(fd)}</option>`).join('')}
-                <option value="Custom">Custom…</option>
+                <option value="">${tr('No field')}</option>
+                ${Catalog.PROFESSIONAL_FIELDS.map(fd => `<option value="${esc(fd)}">${esc(trv(fd))}</option>`).join('')}
+                <option value="Custom">${tr('Custom…')}</option>
               </select>
             </div>
             <div class="field-block">
-              <label class="field-label">Custom field</label>
-              <input name="customField" class="field" maxlength="60" placeholder="Only if you chose Custom">
+              <label class="field-label">${tr('Custom field')}</label>
+              <input name="customField" class="field" maxlength="60" placeholder="${tr('Only if you chose Custom')}">
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Skills to acquire</label>
+            <label class="field-label">${tr('Skills to acquire')}</label>
             ${Store.getMemberSkills(empId).length ? `
               <div class="row wrap" style="gap:5px;margin-bottom:8px">
                 ${Store.getMemberSkills(empId).map(sk => `<span class="badge blue" title="${sk.level}%">${esc(sk.name)} · ${sk.level}%</span>`).join('')}
@@ -495,8 +504,8 @@ window.Worksemble.Modals = (() => {
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">Save Goal</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${tr('Save Goal')}</button>
           </div>
         </form>
       `
@@ -506,18 +515,18 @@ window.Worksemble.Modals = (() => {
   function renderAddFeedbackModal(state, empId) {
     const emp = Store.getEmployee(empId);
     return shell(
-      'Add Feedback & Evaluation Note',
-      emp ? `Log coaching feedback for ${emp.name}` : '',
+      tr('Add Feedback & Evaluation Note'),
+      emp ? tr('Log coaching feedback for {0}', emp.name) : '',
       `
         <form id="modal-add-feedback-form">
           <input type="hidden" name="empId" value="${esc(empId)}">
           <div class="field-block">
-            <label class="field-label">Evaluation Note</label>
-            <textarea name="note" class="field" placeholder="Share constructive feedback or milestone recognition..." required></textarea>
+            <label class="field-label">${tr('Evaluation Note')}</label>
+            <textarea name="note" class="field" placeholder="${tr('Share constructive feedback or milestone recognition...')}" required></textarea>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">Save Note</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${tr('Save Note')}</button>
           </div>
         </form>
       `
@@ -526,40 +535,40 @@ window.Worksemble.Modals = (() => {
 
   function renderNewChannelModal(state) {
     return shell(
-      'New Chatroom Conversation',
-      'Start a team channel or direct message thread.',
+      tr('New Chatroom Conversation'),
+      tr('Start a team channel or direct message thread.'),
       `
         <form id="modal-new-channel-form">
           <div class="field-block">
-            <label class="field-label">Conversation Type</label>
+            <label class="field-label">${tr('Conversation Type')}</label>
             <select name="kind" class="field">
-              <option value="Team Channel">Team Channel</option>
-              <option value="Group Chat">Group Chat</option>
-              <option value="Direct Message">Direct Message</option>
+              <option value="Team Channel">${tr('Team Channel')}</option>
+              <option value="Group Chat">${tr('Group Chat')}</option>
+              <option value="Direct Message">${tr('Direct Message')}</option>
             </select>
           </div>
           <div class="field-block">
-            <label class="field-label">Channel Name, Group Name or Person</label>
-            <input name="name" class="field" placeholder="e.g., weekend-shift-coordination" required>
+            <label class="field-label">${tr('Channel Name, Group Name or Person')}</label>
+            <input name="name" class="field" placeholder="${tr('e.g., weekend-shift-coordination')}" required>
           </div>
           <div class="field-block">
-            <label class="field-label">Topic / Purpose</label>
-            <input name="topic" class="field" placeholder="Brief description of this conversation">
+            <label class="field-label">${tr('Topic / Purpose')}</label>
+            <input name="topic" class="field" placeholder="${tr('Brief description of this conversation')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Members (used for Group Chats)</label>
+            <label class="field-label">${tr('Members (used for Group Chats)')}</label>
             <div style="max-height:140px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
               ${(state.employees || []).map(e => `
                 <label class="checklist-item">
                   <input type="checkbox" name="memberIds" value="${e.id}">
                   <span>${esc(e.name)} (${esc(e.department)})</span>
                 </label>
-              `).join('') || '<span style="font-size:12px;color:var(--muted)">No members yet.</span>'}
+              `).join('') || `<span style="font-size:12px;color:var(--muted)">${tr('No members yet.')}</span>`}
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">Create Conversation</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${tr('Create Conversation')}</button>
           </div>
         </form>
       `
@@ -568,30 +577,30 @@ window.Worksemble.Modals = (() => {
 
   function renderAddAnnouncementModal(state, spaceId) {
     return shell(
-      'Post Space Announcement',
-      'Publishes to the selected Space and notifies team members.',
+      tr('Post Space Announcement'),
+      tr('Publishes to the selected Space and notifies team members.'),
       `
         <form id="modal-add-announcement-form">
           <input type="hidden" name="spaceId" value="${esc(spaceId)}">
           <div class="field-block">
-            <label class="field-label">Announcement Title</label>
-            <input name="title" class="field" required placeholder="e.g., Updated Q1 Safety Guidelines">
+            <label class="field-label">${tr('Announcement Title')}</label>
+            <input name="title" class="field" required placeholder="${tr('e.g., Updated Q1 Safety Guidelines')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Message</label>
-            <textarea name="body" class="field" required placeholder="Write the announcement details..."></textarea>
+            <label class="field-label">${tr('Message')}</label>
+            <textarea name="body" class="field" required placeholder="${tr('Write the announcement details...')}"></textarea>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Address to Groups</label>
+              <label class="field-label">${tr('Address to Groups')}</label>
               <div style="max-height:100px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
                 ${(state.groups || []).map(g => `
                   <label class="checklist-item"><input type="checkbox" name="audienceGroupIds" value="${g.id}"><span>${esc(g.name)}</span></label>
-                `).join('') || '<span style="font-size:12px;color:var(--muted)">No groups yet.</span>'}
+                `).join('') || `<span style="font-size:12px;color:var(--muted)">${tr('No groups yet.')}</span>`}
               </div>
             </div>
             <div class="field-block">
-              <label class="field-label">Address to Departments</label>
+              <label class="field-label">${tr('Address to Departments')}</label>
               <div style="max-height:100px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
                 ${(state.organization.departments || []).map(d => `
                   <label class="checklist-item"><input type="checkbox" name="audienceDepartmentIds" value="${esc(d)}"><span>${esc(d)}</span></label>
@@ -600,20 +609,20 @@ window.Worksemble.Modals = (() => {
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Attach files (from this Space)</label>
+            <label class="field-label">${tr('Attach files (from this Space)')}</label>
             <div style="max-height:100px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
               ${(state.spaceDocs || []).filter(d => d.spaceId === spaceId).map(d => `
-                <label class="checklist-item"><input type="checkbox" name="attachments" value="${esc(d.title)}"><span>${esc(d.title)} (${esc(d.format)})</span></label>
-              `).join('') || '<span style="font-size:12px;color:var(--muted)">No files in this Space yet.</span>'}
+                <label class="checklist-item"><input type="checkbox" name="attachments" value="${esc(d.title)}"><span>${esc(d.title)} (${esc(trv(d.format))})</span></label>
+              `).join('') || `<span style="font-size:12px;color:var(--muted)">${tr('No files in this Space yet.')}</span>`}
             </div>
           </div>
           <label class="checklist-item">
             <input type="checkbox" name="pinned" value="1" checked>
-            <span>Pin announcement to top of Space</span>
+            <span>${tr('Pin announcement to top of Space')}</span>
           </label>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('megaphone', 14)} Publish Announcement</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('megaphone', 14)} ${tr('Publish Announcement')}</button>
           </div>
         </form>
       `
@@ -622,34 +631,34 @@ window.Worksemble.Modals = (() => {
 
   function renderAddSpaceDocModal(state, spaceId, folderId) {
     return shell(
-      'Add Shared Resource',
-      'Add a folder document or knowledge link to this Space.',
+      tr('Add Shared Resource'),
+      tr('Add a folder document or knowledge link to this Space.'),
       `
         <form id="modal-add-space-doc-form">
           <input type="hidden" name="spaceId" value="${esc(spaceId)}">
           <input type="hidden" name="folderId" value="${esc(folderId || '')}">
           <div class="field-block">
-            <label class="field-label">Document Title</label>
-            <input name="title" class="field" required placeholder="e.g., Shift Handoff Quick Guide">
+            <label class="field-label">${tr('Document Title')}</label>
+            <input name="title" class="field" required placeholder="${tr('e.g., Shift Handoff Quick Guide')}">
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Folder</label>
+              <label class="field-label">${tr('Folder')}</label>
               <input name="folder" class="field" value="SOPs" required>
             </div>
             <div class="field-block">
-              <label class="field-label">Format</label>
+              <label class="field-label">${tr('Format')}</label>
               <select name="format" class="field">
-                <option>Document</option>
-                <option>Policy PDF</option>
-                <option>Spreadsheet</option>
-                <option>Playbook</option>
+                <option value="Document">${tr('Document')}</option>
+                <option value="Policy PDF">${tr('Policy PDF')}</option>
+                <option value="Spreadsheet">${tr('Spreadsheet')}</option>
+                <option value="Playbook">${tr('Playbook')}</option>
               </select>
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">Add Resource</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${tr('Add Resource')}</button>
           </div>
         </form>
       `
@@ -658,22 +667,22 @@ window.Worksemble.Modals = (() => {
 
   function renderAddSpaceNoteModal(state, spaceId) {
     return shell(
-      'Add Collaborative Board Note',
-      'Share an operational update or reference note in this Space.',
+      tr('Add Collaborative Board Note'),
+      tr('Share an operational update or reference note in this Space.'),
       `
         <form id="modal-add-space-note-form">
           <input type="hidden" name="spaceId" value="${esc(spaceId)}">
           <div class="field-block">
-            <label class="field-label">Note Title</label>
-            <input name="title" class="field" required placeholder="e.g., Equipment Inspection Schedule">
+            <label class="field-label">${tr('Note Title')}</label>
+            <input name="title" class="field" required placeholder="${tr('e.g., Equipment Inspection Schedule')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Note Content</label>
-            <textarea name="body" class="field" required placeholder="Write note for team members..."></textarea>
+            <label class="field-label">${tr('Note Content')}</label>
+            <textarea name="body" class="field" required placeholder="${tr('Write note for team members...')}"></textarea>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">Post Note</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${tr('Post Note')}</button>
           </div>
         </form>
       `
@@ -685,19 +694,19 @@ window.Worksemble.Modals = (() => {
     if (!doc) return '';
     return shell(
       doc.title,
-      `Folder: ${doc.folder} · Format: ${doc.format} · Updated ${Store.formatDate(doc.updated)}`,
+      tr('Folder: {0} · Format: {1} · Updated {2}', doc.folder, trv(doc.format), Store.formatDate(doc.updated)),
       `
         <div class="callout" style="margin-bottom:14px">
           ${icon('reporting', 18)}
           <div>
-            <strong>${state.cloudMode ? 'Shared Resource Index Entry' : 'Demo Resource Preview'}</strong>
+            <strong>${state.cloudMode ? tr('Shared Resource Index Entry') : tr('Demo Resource Preview')}</strong>
             <div style="margin-top:4px">${state.cloudMode
-              ? 'This title, folder, and format are stored in Firestore so your team can find the resource. File hosting is not enabled on the free Spark plan, so the document contents themselves are not uploaded here.'
-              : 'In production, this opens the centralized document viewer or linked cloud file inside Worksemble Space.'}</div>
+              ? tr('This title, folder, and format are stored in Firestore so your team can find the resource. File hosting is not enabled on the free Spark plan, so the document contents themselves are not uploaded here.')
+              : tr('In production, this opens the centralized document viewer or linked cloud file inside Worksemble Space.')}</div>
           </div>
         </div>
         <div class="modal-foot">
-          <button type="button" class="btn" data-action="close-modal">Close</button>
+          <button type="button" class="btn" data-action="close-modal">${tr('Close')}</button>
         </div>
       `
     );
@@ -707,39 +716,39 @@ window.Worksemble.Modals = (() => {
     const depts = (state.organization && state.organization.departments) || [];
     const teams = (state.organization && state.organization.teams) || [];
     return shell(
-      'Create Shared Space',
-      'Spaces group announcements, shared resources, and collaborative board notes by audience.',
+      tr('Create Shared Space'),
+      tr('Spaces group announcements, shared resources, and collaborative board notes by audience.'),
       `
         <form id="modal-create-space-form">
           <div class="field-block">
-            <label class="field-label">Space Name</label>
-            <input name="name" class="field" required maxlength="80" placeholder="e.g., Operations Hub">
+            <label class="field-label">${tr('Space Name')}</label>
+            <input name="name" class="field" required maxlength="80" placeholder="${tr('e.g., Operations Hub')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Description</label>
-            <textarea name="description" class="field" style="min-height:64px" placeholder="What team members will find in this Space..."></textarea>
+            <label class="field-label">${tr('Description')}</label>
+            <textarea name="description" class="field" style="min-height:64px" placeholder="${tr('What team members will find in this Space...')}"></textarea>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Access</label>
+              <label class="field-label">${tr('Access')}</label>
               <select name="access" class="field">
-                <option value="all">Everyone in the workspace</option>
-                <option value="leads">Owners, admins, managers &amp; leads</option>
-                <option value="department">One department</option>
-                <option value="team">One team</option>
+                <option value="all">${tr('Everyone in the workspace')}</option>
+                <option value="leads">${tr('Owners, admins, managers &amp; leads')}</option>
+                <option value="department">${tr('One department')}</option>
+                <option value="team">${tr('One team')}</option>
               </select>
             </div>
             <div class="field-block">
-              <label class="field-label">Department / Team (for restricted access)</label>
+              <label class="field-label">${tr('Department / Team (for restricted access)')}</label>
               <select name="accessValue" class="field">
-                ${depts.map(d => `<option value="${esc(d)}">Department: ${esc(d)}</option>`).join('')}
-                ${teams.map(t => `<option value="${esc(t)}">Team: ${esc(t)}</option>`).join('')}
+                ${depts.map(d => `<option value="${esc(d)}">${tr('Department: {0}', esc(d))}</option>`).join('')}
+                ${teams.map(t => `<option value="${esc(t)}">${tr('Team: {0}', esc(t))}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('plus', 14)} Create Space</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Create Space')}</button>
           </div>
         </form>
       `
@@ -748,57 +757,57 @@ window.Worksemble.Modals = (() => {
 
   function renderCreateEventModal(state) {
     return shell(
-      'Create Organizational Event',
-      'Visible immediately on Calendar and in participants’ Employee schedules.',
+      tr('Create Organizational Event'),
+      tr('Visible immediately on Calendar and in participants’ Employee schedules.'),
       `
         <form id="modal-create-event-form">
           <div class="field-block">
-            <label class="field-label">Event Title</label>
-            <input name="title" class="field" required placeholder="e.g., Monthly Quality Review">
+            <label class="field-label">${tr('Event Title')}</label>
+            <input name="title" class="field" required placeholder="${tr('e.g., Monthly Quality Review')}">
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Event Type</label>
+              <label class="field-label">${tr('Event Type')}</label>
               <select name="type" class="field">
                 ${Schedule.EVENT_TYPES.map(t => `<option value="${t.key}">${esc(t.label)}</option>`).join('')}
               </select>
             </div>
             <div class="field-block">
-              <label class="field-label">Recurrence</label>
+              <label class="field-label">${tr('Recurrence')}</label>
               <select name="recurrence" class="field">
-                <option>One-time</option>
-                <option>Weekly</option>
-                <option>Bi-weekly</option>
-                <option>Monthly</option>
+                <option value="One-time">${tr('One-time')}</option>
+                <option value="Weekly">${tr('Weekly')}</option>
+                <option value="Bi-weekly">${tr('Bi-weekly')}</option>
+                <option value="Monthly">${tr('Monthly')}</option>
               </select>
             </div>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Date</label>
+              <label class="field-label">${tr('Date')}</label>
               <input name="date" type="date" class="field" value="${Store.shiftDate(1)}" required>
             </div>
             <div class="field-block">
-              <label class="field-label">Location / Link</label>
+              <label class="field-label">${tr('Location / Link')}</label>
               <input name="location" class="field" value="Downtown Hub / Stream" required>
             </div>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Start Time</label>
+              <label class="field-label">${tr('Start Time')}</label>
               <input name="start" type="time" class="field" value="10:00" required>
             </div>
             <div class="field-block">
-              <label class="field-label">End Time</label>
+              <label class="field-label">${tr('End Time')}</label>
               <input name="end" type="time" class="field" value="11:00" required>
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Description</label>
-            <textarea name="description" class="field" style="min-height:68px" placeholder="Agenda or preparation notes..."></textarea>
+            <label class="field-label">${tr('Description')}</label>
+            <textarea name="description" class="field" style="min-height:68px" placeholder="${tr('Agenda or preparation notes...')}"></textarea>
           </div>
           <div class="field-block">
-            <label class="field-label">Assign Participants</label>
+            <label class="field-label">${tr('Assign Participants')}</label>
             <div style="max-height:140px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
               ${state.employees.map(e => `
                 <label class="checklist-item">
@@ -810,18 +819,18 @@ window.Worksemble.Modals = (() => {
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Or address a Group</label>
+              <label class="field-label">${tr('Or address a Group')}</label>
               <div style="max-height:110px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
                 ${(state.groups || []).map(g => `
                   <label class="checklist-item">
                     <input type="checkbox" name="audienceGroupIds" value="${g.id}">
                     <span>${esc(g.name)} (${(g.memberEmployeeIds || []).length})</span>
                   </label>
-                `).join('') || '<span style="font-size:12px;color:var(--muted)">No groups yet.</span>'}
+                `).join('') || `<span style="font-size:12px;color:var(--muted)">${tr('No groups yet.')}</span>`}
               </div>
             </div>
             <div class="field-block">
-              <label class="field-label">Or address a Department</label>
+              <label class="field-label">${tr('Or address a Department')}</label>
               <div style="max-height:110px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
                 ${(state.organization.departments || []).map(d => `
                   <label class="checklist-item">
@@ -833,8 +842,8 @@ window.Worksemble.Modals = (() => {
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('plus', 14)} Save Event</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Save Event')}</button>
           </div>
         </form>
       `,
@@ -856,11 +865,11 @@ window.Worksemble.Modals = (() => {
       `
         <div class="row wrap" style="margin-bottom:12px">
           <span class="badge ${meta.badge}">${esc(meta.label)}</span>
-          <span class="badge">${esc(ev.recurrence || 'One-time')}</span>
+          <span class="badge">${esc(trv(ev.recurrence) || tr('One-time'))}</span>
           <span class="badge">${icon('pin', 12)} ${esc(ev.location)}</span>
         </div>
-        <p style="margin:0 0 16px;color:var(--ink-2)">${esc(ev.description || 'No description provided.')}</p>
-        <div class="field-label">Participants (${ev.participants.length})</div>
+        <p style="margin:0 0 16px;color:var(--ink-2)">${esc(ev.description || tr('No description provided.'))}</p>
+        <div class="field-label">${tr('Participants ({0})', ev.participants.length)}</div>
         <div class="filter-pills" style="margin-bottom:14px">
           ${ev.participants.map(pid => {
             const p = Store.getEmployee(pid);
@@ -868,18 +877,18 @@ window.Worksemble.Modals = (() => {
           }).join('')}
         </div>
         ${(ev.audienceGroupIds || []).length || (ev.audienceDepartmentIds || []).length ? `
-          <div class="field-label">Also addressed to</div>
+          <div class="field-label">${tr('Also addressed to')}</div>
           <div class="filter-pills" style="margin-bottom:14px">
             ${(ev.audienceGroupIds || []).map(gid => {
               const g = (state.groups || []).find(x => x.id === gid);
-              return g ? `<span class="badge yellow">${esc(g.name)} group</span>` : '';
+              return g ? `<span class="badge yellow">${tr('{0} group', esc(g.name))}</span>` : '';
             }).join('')}
-            ${(ev.audienceDepartmentIds || []).map(d => `<span class="badge blue">${esc(d)} dept.</span>`).join('')}
+            ${(ev.audienceDepartmentIds || []).map(d => `<span class="badge blue">${tr('{0} dept.', esc(d))}</span>`).join('')}
           </div>
         ` : ''}
         <div class="modal-foot">
-          ${canDeleteEvent ? `<button type="button" class="btn danger" data-action="delete-event" data-id="${ev.id}">Delete Event</button>` : ''}
-          <button type="button" class="btn" data-action="close-modal">Close</button>
+          ${canDeleteEvent ? `<button type="button" class="btn danger" data-action="delete-event" data-id="${ev.id}">${tr('Delete Event')}</button>` : ''}
+          <button type="button" class="btn" data-action="close-modal">${tr('Close')}</button>
         </div>
       `
     );
@@ -887,43 +896,43 @@ window.Worksemble.Modals = (() => {
 
   function renderCreateTaskModal(state) {
     return shell(
-      'Assign Responsibility / Task',
-      'Appears immediately on the Workload board and in the assignee’s Employee workspace.',
+      tr('Assign Responsibility / Task'),
+      tr('Appears immediately on the Workload board and in the assignee’s Employee workspace.'),
       `
         <form id="modal-create-task-form">
           <div class="field-block">
-            <label class="field-label">Task Title</label>
-            <input name="title" class="field" required placeholder="e.g., Prepare safety equipment audit">
+            <label class="field-label">${tr('Task Title')}</label>
+            <input name="title" class="field" required placeholder="${tr('e.g., Prepare safety equipment audit')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Instructions / Details</label>
-            <textarea name="description" class="field" style="min-height:70px" placeholder="Clear expectations and handoff instructions..."></textarea>
+            <label class="field-label">${tr('Instructions / Details')}</label>
+            <textarea name="description" class="field" style="min-height:70px" placeholder="${tr('Clear expectations and handoff instructions...')}"></textarea>
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Assign To</label>
+              <label class="field-label">${tr('Assign To')}</label>
               <select name="assigneeId" class="field">
                 ${state.employees.length
                   ? state.employees.map(e => `<option value="${e.id}">${esc(e.name)} (${esc(e.team)})</option>`).join('')
-                  : '<option value="">No employees in this workspace yet</option>'}
+                  : `<option value="">${tr('No employees in this workspace yet')}</option>`}
               </select>
             </div>
             <div class="field-block">
-              <label class="field-label">Priority</label>
+              <label class="field-label">${tr('Priority')}</label>
               <select name="priority" class="field">
-                <option value="high">High</option>
-                <option value="medium" selected>Medium</option>
-                <option value="normal">Normal</option>
+                <option value="high">${tr('High')}</option>
+                <option value="medium" selected>${tr('Medium')}</option>
+                <option value="normal">${tr('Normal')}</option>
               </select>
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Deadline</label>
+            <label class="field-label">${tr('Deadline')}</label>
             <input name="deadline" type="date" class="field" value="${Store.shiftDate(2)}" required>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('plus', 14)} Assign Task</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Assign Task')}</button>
           </div>
         </form>
       `
@@ -932,21 +941,21 @@ window.Worksemble.Modals = (() => {
 
   function renderCreateDepartmentModal(state) {
     return shell(
-      'Create Department',
-      'Departments group members by function across your Team.',
+      tr('Create Department'),
+      tr('Departments group members by function across your Team.'),
       `
         <form id="modal-create-department-form">
           <div class="field-block">
-            <label class="field-label">Department name</label>
-            <input name="name" class="field" required maxlength="60" placeholder="e.g., Accounting">
+            <label class="field-label">${tr('Department name')}</label>
+            <input name="name" class="field" required maxlength="60" placeholder="${tr('e.g., Accounting')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Description</label>
-            <textarea name="description" class="field" maxlength="300" style="min-height:64px" placeholder="What this department is responsible for..."></textarea>
+            <label class="field-label">${tr('Description')}</label>
+            <textarea name="description" class="field" maxlength="300" style="min-height:64px" placeholder="${tr('What this department is responsible for...')}"></textarea>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('plus', 14)} Create Department</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Create Department')}</button>
           </div>
         </form>
       `
@@ -955,8 +964,8 @@ window.Worksemble.Modals = (() => {
 
   function renderManageDepartmentModal(state, name) {
     return shell(
-      `Manage ${name || 'Department'} Members`,
-      'Checked members belong to this department; unchecking moves them to another department.',
+      tr('Manage {0} Members', name || tr('Department')),
+      tr('Checked members belong to this department; unchecking moves them to another department.'),
       `
         <form id="modal-manage-department-form">
           <input type="hidden" name="departmentName" value="${esc(name || '')}">
@@ -966,14 +975,14 @@ window.Worksemble.Modals = (() => {
                 <input type="checkbox" name="memberIds" value="${e.id}" ${e.department === name ? 'checked' : ''}>
                 <span>
                   <strong>${esc(e.name)}</strong>
-                  <div style="font-size:11.5px;color:var(--muted)">${esc(e.title || '')} · currently: ${esc(e.department || 'Unassigned')}</div>
+                  <div style="font-size:11.5px;color:var(--muted)">${tr('{0} · currently: {1}', esc(e.title || ''), esc(e.department || tr('Unassigned')))}</div>
                 </span>
               </label>
-            `).join('') || '<div class="empty-state"><strong>No members in this workspace yet</strong></div>'}
+            `).join('') || `<div class="empty-state"><strong>${tr('No members in this workspace yet')}</strong></div>`}
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('check', 14)} Save Members</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('check', 14)} ${tr('Save Members')}</button>
           </div>
         </form>
       `
@@ -984,21 +993,21 @@ window.Worksemble.Modals = (() => {
     const group = groupId ? (state.groups || []).find(g => g.id === groupId) : null;
     const selected = new Set(group ? group.memberEmployeeIds || [] : []);
     return shell(
-      group ? `Edit Group · ${group.name}` : 'Create Group',
-      'Groups can include members from different departments, levels and regions.',
+      group ? tr('Edit Group · {0}', group.name) : tr('Create Group'),
+      tr('Groups can include members from different departments, levels and regions.'),
       `
         <form id="modal-create-group-form">
           <input type="hidden" name="groupId" value="${group ? group.id : ''}">
           <div class="field-block">
-            <label class="field-label">Group name</label>
-            <input name="name" class="field" required maxlength="60" value="${group ? esc(group.name) : ''}" placeholder="e.g., Leadership Circle">
+            <label class="field-label">${tr('Group name')}</label>
+            <input name="name" class="field" required maxlength="60" value="${group ? esc(group.name) : ''}" placeholder="${tr('e.g., Leadership Circle')}">
           </div>
           <div class="field-block">
-            <label class="field-label">Description</label>
-            <textarea name="description" class="field" maxlength="300" style="min-height:60px" placeholder="What this group is for...">${group ? esc(group.description || '') : ''}</textarea>
+            <label class="field-label">${tr('Description')}</label>
+            <textarea name="description" class="field" maxlength="300" style="min-height:60px" placeholder="${tr('What this group is for...')}">${group ? esc(group.description || '') : ''}</textarea>
           </div>
           <div class="field-block">
-            <label class="field-label">Members</label>
+            <label class="field-label">${tr('Members')}</label>
             <div class="stack" style="gap:8px;max-height:300px;overflow:auto">
               ${(state.employees || []).map(e => `
                 <label class="checklist-item">
@@ -1008,12 +1017,12 @@ window.Worksemble.Modals = (() => {
                     <div style="font-size:11.5px;color:var(--muted)">${esc(e.title || '')} · ${esc(e.department || '')}</div>
                   </span>
                 </label>
-              `).join('') || '<div class="empty-state"><strong>No members yet</strong></div>'}
+              `).join('') || `<div class="empty-state"><strong>${tr('No members yet')}</strong></div>`}
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('check', 14)} ${group ? 'Save Group' : 'Create Group'}</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('check', 14)} ${group ? tr('Save Group') : tr('Create Group')}</button>
           </div>
         </form>
       `
@@ -1026,29 +1035,29 @@ window.Worksemble.Modals = (() => {
     const roles = project ? project.memberRoles || {} : {};
     const roleOptions = ['Admin', 'Editor', 'Viewer'];
     return shell(
-      project ? `Manage Project · ${project.name}` : 'Create Project',
-      'Projects are workstreams inside your Team. Assign members and a role per member.',
+      project ? tr('Manage Project · {0}', project.name) : tr('Create Project'),
+      tr('Projects are workstreams inside your Team. Assign members and a role per member.'),
       `
         <form id="modal-project-form">
           <input type="hidden" name="projectId" value="${project ? project.id : ''}">
           <div class="field-block">
-            <label class="field-label">Project name</label>
-            <input name="name" class="field" required maxlength="80" value="${project ? esc(project.name) : ''}" placeholder="e.g., Product assurance">
+            <label class="field-label">${tr('Project name')}</label>
+            <input name="name" class="field" required maxlength="80" value="${project ? esc(project.name) : ''}" placeholder="${tr('e.g., Product assurance')}">
           </div>
           <div class="field-row">
             <div class="field-block">
-              <label class="field-label">Status</label>
+              <label class="field-label">${tr('Status')}</label>
               <select name="status" class="field">
-                ${['active', 'paused', 'completed'].map(s => `<option value="${s}" ${project && project.status === s ? 'selected' : ''}>${s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('')}
+                ${['active', 'paused', 'completed'].map(s => `<option value="${s}" ${project && project.status === s ? 'selected' : ''}>${trv(s.charAt(0).toUpperCase() + s.slice(1))}</option>`).join('')}
               </select>
             </div>
             <div class="field-block">
-              <label class="field-label">Description</label>
-              <input name="description" class="field" maxlength="500" value="${project ? esc(project.description) : ''}" placeholder="What this project delivers">
+              <label class="field-label">${tr('Description')}</label>
+              <input name="description" class="field" maxlength="500" value="${project ? esc(project.description) : ''}" placeholder="${tr('What this project delivers')}">
             </div>
           </div>
           <div class="field-block">
-            <label class="field-label">Members &amp; project roles</label>
+            <label class="field-label">${tr('Members &amp; project roles')}</label>
             <div class="stack" style="gap:8px;max-height:300px;overflow:auto">
               ${(state.employees || []).map(e => `
                 <div class="row between wrap" style="border:1px solid var(--border);border-radius:10px;padding:8px 10px">
@@ -1059,16 +1068,16 @@ window.Worksemble.Modals = (() => {
                       <div style="font-size:11.5px;color:var(--muted)">${esc(e.title || '')} · ${esc(e.department || '')}</div>
                     </span>
                   </label>
-                  <select name="role_${e.id}" class="field" style="max-width:120px;min-height:34px;padding:4px 8px" aria-label="${esc(e.name)} — project role">
-                    ${roleOptions.map(r => `<option value="${r}" ${((roles[e.id] || 'Viewer') === r) ? 'selected' : ''}>${r}</option>`).join('')}
+                  <select name="role_${e.id}" class="field" style="max-width:120px;min-height:34px;padding:4px 8px" aria-label="${tr('{0} — project role', esc(e.name))}">
+                    ${roleOptions.map(r => `<option value="${r}" ${((roles[e.id] || 'Viewer') === r) ? 'selected' : ''}>${trv(r)}</option>`).join('')}
                   </select>
                 </div>
-              `).join('') || '<div class="empty-state"><strong>No members yet</strong></div>'}
+              `).join('') || `<div class="empty-state"><strong>${tr('No members yet')}</strong></div>`}
             </div>
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('check', 14)} ${project ? 'Save Project' : 'Create Project'}</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('check', 14)} ${project ? tr('Save Project') : tr('Create Project')}</button>
           </div>
         </form>
       `
@@ -1077,19 +1086,19 @@ window.Worksemble.Modals = (() => {
 
   function renderCreateFolderModal(state, spaceId, parentId) {
     return shell(
-      'New Folder',
-      'Folders organize files inside a Space like a drive.',
+      tr('New Folder'),
+      tr('Folders organize files inside a Space like a drive.'),
       `
         <form id="modal-create-folder-form">
           <input type="hidden" name="spaceId" value="${esc(spaceId)}">
           <input type="hidden" name="parentId" value="${esc(parentId || '')}">
           <div class="field-block">
-            <label class="field-label">Folder Name</label>
-            <input name="name" class="field" required maxlength="80" placeholder="e.g., Contracts 2027">
+            <label class="field-label">${tr('Folder Name')}</label>
+            <input name="name" class="field" required maxlength="80" placeholder="${tr('e.g., Contracts 2027')}">
           </div>
           <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">Cancel</button>
-            <button type="submit" class="btn">${icon('plus', 14)} Create Folder</button>
+            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
+            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Create Folder')}</button>
           </div>
         </form>
       `

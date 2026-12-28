@@ -20,12 +20,12 @@ window.Worksemble.Store = (() => {
 
   function formatDate(iso) {
     if (!iso) return '—';
-    return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return new Date(iso + 'T12:00:00').toLocaleDateString(window.Worksemble.locale || 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
-  function formatShortDate(iso) {
+  function formatShortDate(iso, locale = window.Worksemble.locale || 'en-US') {
     if (!iso) return '—';
-    return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return new Date(iso + 'T12:00:00').toLocaleDateString(locale, { month: 'short', day: 'numeric' });
   }
 
   function uid(prefix = 'id') {

@@ -52,7 +52,7 @@ export interface UserProfile extends RegistrationDetails, OptionalProfileDetails
 export type FieldErrors = Record<string, string>;
 
 export const ACCOUNT_TYPES: readonly AccountType[] = ['individual', 'organization'];
-export const USERNAME_HINT = '2–40 characters: letters, numbers, dots, dashes or underscores, starting with a letter or number.';
+export const USERNAME_HINT = tr('2–40 characters: letters, numbers, dots, dashes or underscores, starting with a letter or number.');
 /** Profile pictures are stored inline (Cloud Storage needs a paid plan), so they must stay small. */
 export const MAX_PHOTO_LENGTH = 60000;
 
@@ -92,15 +92,15 @@ export function isValidBirthDate(value: unknown, today: Date = new Date()): bool
 /** First name, last name, username and date of birth: required for every account. */
 export function validateIdentity(values: Partial<RegistrationDetails>): FieldErrors {
   const errors: FieldErrors = {};
-  const names: ['firstName' | 'lastName', string][] = [['firstName', 'first name'], ['lastName', 'last name']];
-  for (const [key, label] of names) {
-    const value = text(values[key]);
-    if (!value) errors[key] = `Enter your ${label}.`;
-    else if (value.length > 60) errors[key] = `Your ${label} must be 60 characters or fewer.`;
-  }
-  if (!text(values.birthDate)) errors.birthDate = 'Select your date of birth.';
-  else if (!isValidBirthDate(values.birthDate)) errors.birthDate = 'Enter a valid past date of birth.';
-  if (!isValidUsername(values.username)) errors.username = `Use ${USERNAME_HINT}`;
+  const firstName = text(values.firstName);
+  const lastName = text(values.lastName);
+  if (!firstName) errors.firstName = tr('Enter your first name.');
+  else if (firstName.length > 60) errors.firstName = tr('Your first name must be 60 characters or fewer.');
+  if (!lastName) errors.lastName = tr('Enter your last name.');
+  else if (lastName.length > 60) errors.lastName = tr('Your last name must be 60 characters or fewer.');
+  if (!text(values.birthDate)) errors.birthDate = tr('Select your date of birth.');
+  else if (!isValidBirthDate(values.birthDate)) errors.birthDate = tr('Enter a valid past date of birth.');
+  if (!isValidUsername(values.username)) errors.username = tr('Use {0}', USERNAME_HINT);
   return errors;
 }
 
@@ -109,20 +109,20 @@ export function validateRegistration(
 ): FieldErrors {
   const errors = validateIdentity(values);
   const password = String(values.password ?? '');
-  if (!isValidEmail(values.email)) errors.email = 'Enter a valid email address.';
-  if (password.length < 8) errors.password = 'Use at least 8 characters for your password.';
-  else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) errors.password = 'Include at least one letter and one number.';
-  if (String(values.confirm ?? '') !== password) errors.confirm = 'Passwords do not match.';
+  if (!isValidEmail(values.email)) errors.email = tr('Enter a valid email address.');
+  if (password.length < 8) errors.password = tr('Use at least 8 characters for your password.');
+  else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) errors.password = tr('Include at least one letter and one number.');
+  if (String(values.confirm ?? '') !== password) errors.confirm = tr('Passwords do not match.');
   return errors;
 }
 
 export function validateWorkspaceChoice(values: { accountType?: string; organizationName?: string }): FieldErrors {
   const errors: FieldErrors = {};
-  if (!isAccountType(values.accountType)) errors.accountType = 'Choose Individual or Organization to continue.';
+  if (!isAccountType(values.accountType)) errors.accountType = tr('Choose Individual or Organization to continue.');
   if (values.accountType === 'organization') {
     const name = text(values.organizationName);
-    if (name.length < 2) errors.organizationName = 'Enter your organization name (at least 2 characters).';
-    else if (name.length > 100) errors.organizationName = 'Organization name must be 100 characters or fewer.';
+    if (name.length < 2) errors.organizationName = tr('Enter your organization name (at least 2 characters).');
+    else if (name.length > 100) errors.organizationName = tr('Organization name must be 100 characters or fewer.');
   }
   return errors;
 }
@@ -161,11 +161,11 @@ export function buildProfilePatch(values: ProfileFormValues): { patch: ProfilePa
   const texts = {} as Record<keyof typeof TEXT_LIMITS, string>;
   for (const key of Object.keys(TEXT_LIMITS) as (keyof typeof TEXT_LIMITS)[]) {
     texts[key] = text(values[key]);
-    if (texts[key].length > TEXT_LIMITS[key]) errors[key] = `Use ${TEXT_LIMITS[key]} characters or fewer.`;
+    if (texts[key].length > TEXT_LIMITS[key]) errors[key] = tr('Use {0} characters or fewer.', TEXT_LIMITS[key]);
   }
   const photoURL = text(values.photoURL);
-  if (photoURL && photoURL.length > MAX_PHOTO_LENGTH) errors.photoURL = 'That picture is too large.';
-  else if (photoURL.startsWith('data:') && !PHOTO_RE.test(photoURL)) errors.photoURL = 'Choose a JPG, PNG or WebP picture.';
+  if (photoURL && photoURL.length > MAX_PHOTO_LENGTH) errors.photoURL = tr('That picture is too large.');
+  else if (photoURL.startsWith('data:') && !PHOTO_RE.test(photoURL)) errors.photoURL = tr('Choose a JPG, PNG or WebP picture.');
 
   const firstName = text(values.firstName);
   const lastName = text(values.lastName);
@@ -198,20 +198,20 @@ export type ProfileSection = 'personal' | 'professional' | 'skills' | 'education
  * Degree, field of study, specialization and certifications are excluded because not everyone has them.
  */
 const COMPLETION_FIELDS: readonly { key: keyof UserProfile; label: string; section: ProfileSection }[] = [
-  { key: 'firstName', label: 'First name', section: 'personal' },
-  { key: 'lastName', label: 'Last name', section: 'personal' },
-  { key: 'username', label: 'Username', section: 'personal' },
-  { key: 'birthDate', label: 'Date of birth', section: 'personal' },
-  { key: 'gender', label: 'Gender', section: 'personal' },
-  { key: 'photoURL', label: 'Profile picture', section: 'personal' },
-  { key: 'nationality', label: 'Nationality', section: 'personal' },
-  { key: 'city', label: 'City of residence', section: 'personal' },
-  { key: 'professionalTitle', label: 'Professional title', section: 'professional' },
-  { key: 'professionalField', label: 'Professional field', section: 'professional' },
-  { key: 'field', label: 'Industry', section: 'professional' },
-  { key: 'skills', label: 'Skills', section: 'skills' },
-  { key: 'educationLevel', label: 'Highest education level', section: 'education' },
-  { key: 'interests', label: 'Interests', section: 'interests' }
+  { key: 'firstName', label: tr('First name'), section: 'personal' },
+  { key: 'lastName', label: tr('Last name'), section: 'personal' },
+  { key: 'username', label: tr('Username'), section: 'personal' },
+  { key: 'birthDate', label: tr('Date of birth'), section: 'personal' },
+  { key: 'gender', label: tr('Gender'), section: 'personal' },
+  { key: 'photoURL', label: tr('Profile picture'), section: 'personal' },
+  { key: 'nationality', label: tr('Nationality'), section: 'personal' },
+  { key: 'city', label: tr('City of residence'), section: 'personal' },
+  { key: 'professionalTitle', label: tr('Professional title'), section: 'professional' },
+  { key: 'professionalField', label: tr('Professional field'), section: 'professional' },
+  { key: 'field', label: tr('Industry'), section: 'professional' },
+  { key: 'skills', label: tr('Skills'), section: 'skills' },
+  { key: 'educationLevel', label: tr('Highest education level'), section: 'education' },
+  { key: 'interests', label: tr('Interests'), section: 'interests' }
 ];
 
 export interface ProfileCompletion {
@@ -241,4 +241,6 @@ export function profileCompletion(profile: Partial<UserProfile> | null | undefin
     missing,
     sections
   };
-}
+}import { tr } from '../i18n/i18n.ts';
+
+

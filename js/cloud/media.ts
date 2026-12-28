@@ -4,6 +4,7 @@
  */
 // @ts-expect-error -- plain JavaScript module without type declarations
 import { firebase } from './firebase.js';
+import { tr, trv } from '../i18n/i18n.ts';
 
 export interface MediaRef { publicId: string; format: string; name: string; bytes: number }
 interface Block { id: string; type: string; title?: string; body?: string; media?: MediaRef }
@@ -23,8 +24,8 @@ const FORMATS: Record<string, { format: string; kind: string; maxMb: number }> =
   'video/quicktime': { format: 'mov', kind: 'video', maxMb: 40 }
 };
 const HINTS: Record<string, string> = {
-  image: 'JPG, PNG, WebP or GIF, up to 10 MB',
-  video: 'MP4 or WebM up to 100 MB, MOV up to 40 MB'
+  image: tr('JPG, PNG, WebP or GIF, up to 10 MB'),
+  video: tr('MP4 or WebM up to 100 MB, MOV up to 40 MB')
 };
 
 const links = new Map<string, string>();
@@ -42,7 +43,7 @@ export const uploadsRunning = () => [...uploads.values()].some(u => !u.error);
 
 async function callApi<T>(body: Record<string, unknown>): Promise<T> {
   const user = (firebase.auth as unknown as { currentUser: { getIdToken(): Promise<string> } | null } | null)?.currentUser;
-  if (!API || !user) throw new Error('Media is only available in a signed-in workspace.');
+  if (!API || !user) throw new Error(tr('Media is only available in a signed-in workspace.'));
   let res: Response;
   try {
     res = await fetch(API, {
@@ -51,10 +52,10 @@ async function callApi<T>(body: Record<string, unknown>): Promise<T> {
       body: JSON.stringify(body)
     });
   } catch {
-    throw new Error('The media service cannot be reached. Check your connection and try again.');
+    throw new Error(tr('The media service cannot be reached. Check your connection and try again.'));
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'The media service is not available right now.');
+  if (!res.ok) throw new Error((data.error && tr(data.error)) || tr('The media service is not available right now.'));
   return data as T;
 }
 
@@ -80,7 +81,7 @@ function createPlayer(slot: HTMLElement, url: string): HTMLElement {
   }
   el.addEventListener('error', () => {
     const id = slot.dataset.media || '';
-    const message = 'This file could not be opened on this device.';
+    const message = tr('This file could not be opened on this device.');
     links.delete(id);
     failures.set(id, { message, at: Date.now() });
     if (el.parentElement) el.parentElement.textContent = message;
@@ -109,7 +110,7 @@ export function hydrateMedia(root: ParentNode, orgId: string): void {
       slot.textContent = failure.message;
       return;
     }
-    slot.textContent = 'Loading…';
+    slot.textContent = tr('Loading…');
     if (pending.has(id)) return;
     const training = slot.dataset.training || '';
     if (!wanted.has(training)) wanted.set(training, new Map());
@@ -124,7 +125,7 @@ async function loadLinks(orgId: string, trainingId: string, files: Map<string, s
   const ids = [...files.keys()];
   ids.forEach(id => pending.add(id));
   let urls: Record<string, string> = {};
-  let message = 'This file is not available.';
+  let message = tr('This file is not available.');
   try {
     const items = ids.map(publicId => ({ publicId, format: files.get(publicId) }));
     ({ urls } = await callApi<{ urls: Record<string, string> }>({ action: 'view', orgId, trainingId, items }));
@@ -160,10 +161,10 @@ export function uploader(block: Block): string {
       ${mediaSlot(block)}
       <div class="row wrap">
         <label class="btn secondary sm ${running ? 'is-busy' : ''}">
-          ${block.media ? 'Replace' : 'Upload'} ${block.type}
+          ${block.media ? tr('Replace') : tr('Upload')} ${trv(block.type)}
           <input type="file" accept="${accept}" data-media-upload="${esc(block.id)}" ${running ? 'disabled' : ''}>
         </label>
-        ${block.media && !running ? `<button type="button" class="btn secondary sm" data-action="builder-remove-media" data-id="${esc(block.id)}">Remove</button>` : ''}
+        ${block.media && !running ? `<button type="button" class="btn secondary sm" data-action="builder-remove-media" data-id="${esc(block.id)}">${tr('Remove')}</button>` : ''}
         <span class="media-status ${upload?.error ? 'is-error' : ''}" role="status">${esc(status)}</span>
       </div>
     </div>`;
@@ -192,9 +193,9 @@ function sendFile(url: string, fields: Record<string, string>, file: File, uploa
     xhr.onload = () => {
       if (xhr.status === 200) return resolve();
       console.error('[Worksemble] Upload refused:', xhr.status, xhr.responseText.slice(0, 300));
-      reject(new Error('The upload was refused. Check that the file opens correctly, then try again.'));
+      reject(new Error(tr('The upload was refused. Check that the file opens correctly, then try again.')));
     };
-    xhr.onerror = () => reject(new Error('The upload was interrupted. Check your connection and try again.'));
+    xhr.onerror = () => reject(new Error(tr('The upload was interrupted. Check your connection and try again.')));
     xhr.open('POST', url);
     xhr.send(form);
   });
@@ -207,14 +208,14 @@ export async function uploadMedia(block: Block, file: File, orgId: string): Prom
   uploads.set(block.id, upload);
   try {
     const type = FORMATS[file.type];
-    if (!type || type.kind !== block.type) throw new Error(`Choose a different file: ${HINTS[block.type]}.`);
-    if (file.size > type.maxMb * MB) throw new Error(`This file is ${Math.ceil(file.size / MB)} MB. The limit is ${type.maxMb} MB.`);
+    if (!type || type.kind !== block.type) throw new Error(tr('Choose a different file: {0}.', HINTS[block.type]));
+    if (file.size > type.maxMb * MB) throw new Error(tr('This file is {0} MB. The limit is {1} MB.', Math.ceil(file.size / MB), type.maxMb));
     refreshUploader(block, orgId);
     const approved = await callApi<{ url: string; fields: Record<string, string> }>({ action: 'upload', orgId, format: type.format, bytes: file.size });
     if (started !== session) return null;
     await sendFile(approved.url, approved.fields, file, upload, () => {
       const status = document.querySelector(`[data-uploader="${CSS.escape(block.id)}"] .media-status`);
-      if (status) status.textContent = `Uploading… ${upload.percent}%`;
+      if (status) status.textContent = tr('Uploading… {0}%', upload.percent);
     });
     uploads.delete(block.id);
     return { publicId: approved.fields.public_id, format: type.format, name: file.name.slice(0, 120), bytes: file.size };

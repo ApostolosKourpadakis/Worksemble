@@ -10,6 +10,9 @@
  *  - every helper writes exactly the fields validated by firestore.rules. Rules are the
  *    security boundary; UI validation is only a convenience.
  */
+import { answerKey } from '../modules/exercise-logic.ts';
+import { cleanLook } from '../modules/look.ts';
+import { ROUTED, needsParts, stepChecks, trainingParts, trainingProblem } from '../modules/paths.ts';
 import {
   collection,
   doc,
@@ -26,6 +29,7 @@ import {
 } from 'firebase/firestore';
 import { requireFirebase } from './firebase.js';
 import { reserveUsername, commitWithUsername } from './usernames.js';
+import { tr, locale } from '../i18n/i18n.ts';
 
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
@@ -88,21 +92,21 @@ function isoFromTimestamp(value) {
 function relativeTimeLabel(date) {
   if (!date) return '';
   const diff = Date.now() - date.getTime();
-  if (diff <= 0) return 'Just now';
+  if (diff <= 0) return tr('Just now');
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return tr('Just now');
+  if (mins < 60) return tr('{0}m ago', mins);
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24) return tr('{0}h ago', hrs);
   const days = Math.floor(hrs / 24);
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (days === 1) return tr('Yesterday');
+  if (days < 7) return tr('{0}d ago', days);
+  return date.toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
 }
 
 function timeLabel(date) {
   if (!date) return '';
-  return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return date.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 function initialsOf(name) {
@@ -134,13 +138,13 @@ function isAdminRole(role) {
 // Friendly pre-checks so the UI fails with a readable message before Firestore rules deny the write.
 function requireEmployer(role, message) {
   if (!isEmployerRole(role)) {
-    throw new Error(message || 'Only workspace owners, admins or managers can do this.');
+    throw new Error(message || tr('Only workspace owners, admins or managers can do this.'));
   }
 }
 
 function requireAdmin(role, message) {
   if (!isAdminRole(role)) {
-    throw new Error(message || 'Only workspace owners and admins can do this.');
+    throw new Error(message || tr('Only workspace owners and admins can do this.'));
   }
 }
 
@@ -193,15 +197,17 @@ function mapTraining(t, grading) {
   const blocks = trainingModel().flattenModules(modules);
   return {
     id: t.id,
-    title: t.title || 'Untitled training',
+    title: t.title || tr('Untitled training'),
     description: t.description || '',
     category: t.category || '',
     department: t.department || 'All Departments',
     skillName: t.skillName || '',
     durationMin: Number(t.durationMin) || 5,
+    look: cleanLook(t.look),
     dueDate: t.dueDate || null,
     status: t.status || 'draft',
     assignedTo: Array.isArray(t.assignedTo) ? t.assignedTo : [],
+    routed: t.routed === ROUTED, // its paths are in the private grading map
     updatedAt: isoFromTimestamp(t.updatedAt) || (typeof t.updatedAt === 'string' ? t.updatedAt : ''),
     modules,
     blocks
@@ -212,10 +218,11 @@ function mapTemplate(t) {
   const modules = trainingModel().normalizeModules(t);
   return {
     id: t.id,
-    title: t.title || 'Untitled template',
+    title: t.title || tr('Untitled template'),
     industry: t.industry || 'Cross-Industry',
     type: t.type || 'Onboarding',
     durationMin: Number(t.durationMin) || 5,
+    look: cleanLook(t.look),
     summary: t.summary || '',
     modules,
     blocks: trainingModel().flattenModules(modules)
@@ -225,6 +232,11 @@ function mapTemplate(t) {
 function mapProgress(m) {
   const checkedBlocks = m.checkedBlocks && typeof m.checkedBlocks === 'object' ? plain(m.checkedBlocks) : {};
   const quizDraft = m.quizDraft && typeof m.quizDraft === 'object' ? plain(m.quizDraft) : {};
+  // A completed training with paths keeps its answers in parts, as the rules checked them.
+  (Array.isArray(m.parts) ? m.parts : []).forEach(part => {
+    Object.assign(checkedBlocks, plain(part.checks || {}));
+    Object.assign(quizDraft, plain(part.answers || {}));
+  });
   return {
     completed: !!m.completed,
     score: m.score ?? null,
@@ -387,7 +399,7 @@ function mapMessage(m, channelId) {
 function mapEvent(e) {
   return {
     id: e.id,
-    title: e.title || 'Untitled event',
+    title: e.title || tr('Untitled event'),
     type: e.type || 'group_meeting',
     date: e.date || '',
     start: e.start || '',
@@ -404,7 +416,7 @@ function mapEvent(e) {
 function mapTask(t) {
   return {
     id: t.id,
-    title: t.title || 'Untitled task',
+    title: t.title || tr('Untitled task'),
     description: t.description || '',
     assigneeId: t.assigneeId ?? null,
     team: t.team || '',
@@ -728,15 +740,16 @@ export async function fetchEmployeeData(orgId, uid, employeeId) {
 /* Employees                                                           */
 /* ------------------------------------------------------------------ */
 
-export async function createEmployee(state, input) {
+/** `also(batch, id)` can add writes to the same step and return extra fields for the record. */
+export async function createEmployee(state, input, also = null) {
   const { orgId, uid, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can add employees.');
+  requireAdmin(role, tr('Only workspace owners and admins can add employees.'));
   const id = makeId('emp');
   const today = todayISO();
   const name = String(input.name || '').trim().slice(0, 120);
-  if (!name) throw new Error('Employee name is required.');
+  if (!name) throw new Error(tr('Employee name is required.'));
   const email = String(input.email || '').trim().slice(0, 320);
-  if (!email) throw new Error('Work email is required.');
+  if (!email) throw new Error(tr('Work email is required.'));
   const team = input.team || (state.organization && state.organization.teams && state.organization.teams[0]) || 'Core Team';
   const department = input.department || (state.organization && state.organization.departments && state.organization.departments[0]) || 'General';
 
@@ -760,7 +773,7 @@ export async function createEmployee(state, input) {
 
   const growthPlain = {
     skills: [{ name: 'Core Onboarding', level: 20 }],
-    goals: [{ id: makeId('g'), title: 'Complete Workplace Orientation', status: 'In Progress', due: addDaysISO(7) }],
+    goals: [{ id: makeId('g'), title: tr('Complete Workplace Orientation'), status: 'In Progress', due: addDaysISO(7) }],
     milestones: ['Joined Organization'],
     feedback: []
   };
@@ -777,6 +790,7 @@ export async function createEmployee(state, input) {
   };
 
   const batch = writeBatch(db());
+  if (also) Object.assign(empData, also(batch, id));
   batch.set(ref(orgId, 'employees', id), empData);
   batch.set(ref(orgId, 'growth', id), { ...plain(growthPlain), updatedAt: serverTimestamp() });
   batch.set(ref(orgId, 'activityLog', activityId), activityData);
@@ -795,8 +809,8 @@ export async function createEmployee(state, input) {
 
 export async function saveGrowth(state, employeeId, growthRecord) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can update Growth records.');
-  if (!employeeId) throw new Error('Employee record is required.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can update Growth records.'));
+  if (!employeeId) throw new Error(tr('Employee record is required.'));
   const data = {
     skills: plain(growthRecord.skills || []),
     goals: plain(growthRecord.goals || []),
@@ -813,7 +827,7 @@ export async function saveGrowth(state, employeeId, growthRecord) {
 
 export async function createTemplate(state, tpl) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can create templates.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create templates.'));
   const id = tpl.id || makeId('tpl');
   const modules = trainingModel().normalizeModules(tpl);
   const data = {
@@ -821,6 +835,7 @@ export async function createTemplate(state, tpl) {
     industry: tpl.industry || 'Cross-Industry',
     type: tpl.type || 'Onboarding',
     durationMin: Math.max(1, Number(tpl.durationMin) || 5),
+    look: cleanLook(tpl.look),
     summary: String(tpl.summary || '').slice(0, 1000),
     modules: plain(modules),
     blocks: plain(trainingModel().flattenModules(modules)),
@@ -829,18 +844,19 @@ export async function createTemplate(state, tpl) {
     updatedAt: serverTimestamp()
   };
   await setDoc(ref(orgId, 'templates', id), data);
-  return { id, title: data.title, industry: data.industry, type: data.type, durationMin: data.durationMin, summary: data.summary, modules: data.modules, blocks: data.blocks };
+  return { id, title: data.title, industry: data.industry, type: data.type, durationMin: data.durationMin, look: data.look, summary: data.summary, modules: data.modules, blocks: data.blocks };
 }
 
 export async function updateTemplate(state, id, patch) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can update templates.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can update templates.'));
   const modules = trainingModel().normalizeModules(patch);
   const data = {
     title: String(patch.title || 'Custom Template').trim().slice(0, 160),
     industry: patch.industry || 'Cross-Industry',
     type: patch.type || 'Onboarding',
     durationMin: Math.max(1, Number(patch.durationMin) || 5),
+    look: cleanLook(patch.look),
     summary: String(patch.summary || '').slice(0, 1000),
     modules: plain(modules),
     blocks: plain(trainingModel().flattenModules(modules)),
@@ -851,7 +867,7 @@ export async function updateTemplate(state, id, patch) {
 
 export async function deleteTemplate(state, id) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can delete templates.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can delete templates.'));
   await deleteDoc(ref(orgId, 'templates', id));
 }
 
@@ -861,7 +877,7 @@ export async function deleteTemplate(state, id) {
 
 /**
  * Splits blocks into the grading maps compared by Firestore rules:
- *  - answers: quiz block id -> correct option index
+ *  - answers: question block id -> right answer (see answerKey)
  *  - checks:  checklist item keys (`${blockId}_${index}`) + ack keys (`ack_${blockId}`)
  * Spark trade-off: the public blocks keep correctIndex so employees can grade locally;
  * grading/current and answers/* are still kept in sync for rule-enforced completion.
@@ -871,19 +887,17 @@ export function buildGrading(blocks) {
   const checks = {};
   (Array.isArray(blocks) ? blocks : []).forEach(block => {
     if (!block || !block.id) return;
-    if (block.type === 'quiz' && typeof block.correctIndex === 'number') {
-      answers[block.id] = block.correctIndex;
-    }
-    if (block.type === 'checklist') {
-      (block.items || []).forEach((_, i) => { checks[`${block.id}_${i}`] = true; });
-    }
-    if (block.type === 'ack') checks[`ack_${block.id}`] = true;
+    const key = answerKey(block);
+    if (key !== undefined) answers[block.id] = key;
+    stepChecks(block).forEach(id => { checks[id] = true; });
   });
-  return { answers, checks };
+  // With paths, any complete path counts. The rules look each part of it up in this list.
+  const parts = needsParts(blocks || []) ? trainingParts(blocks)?.parts : null;
+  return parts ? { answers, checks, parts } : { answers, checks };
 }
 
 async function stageGrading(batch, orgId, trainingId, blocks) {
-  const { answers, checks } = buildGrading(blocks);
+  const { answers, ...grading } = buildGrading(blocks);
   const answersPath = ['trainings', trainingId, 'answers'];
   let existingIds = [];
   try {
@@ -895,15 +909,14 @@ async function stageGrading(batch, orgId, trainingId, blocks) {
   existingIds.forEach(blockId => {
     if (!(blockId in answers)) batch.delete(ref(orgId, ...answersPath, blockId));
   });
-  Object.entries(answers).forEach(([blockId, idx]) => {
-    batch.set(ref(orgId, ...answersPath, blockId), { correctIndex: idx });
+  Object.entries(answers).forEach(([blockId, key]) => {
+    batch.set(ref(orgId, ...answersPath, blockId), typeof key === 'number' ? { correctIndex: key } : { answer: key });
   });
   batch.set(ref(orgId, 'trainings', trainingId, 'grading', 'current'), {
     answers,
-    checks,
+    ...grading,
     updatedAt: serverTimestamp()
   });
-  return { answers, checks };
 }
 
 function trainingWriteData(trn) {
@@ -915,21 +928,29 @@ function trainingWriteData(trn) {
     department: trn.department || 'All Departments',
     skillName: trn.skillName || '',
     durationMin: Math.max(1, Number(trn.durationMin) || 5),
+    look: cleanLook(trn.look),
     dueDate: trn.dueDate || null,
     status: trn.status === 'published' ? 'published' : 'draft',
     assignedTo: Array.isArray(trn.assignedTo) ? trn.assignedTo : [],
     modules: plain(modules),
     blocks: plain(trainingModel().flattenModules(modules)),
+    routed: ROUTED,
     updatedAt: serverTimestamp()
   };
 }
 
+function requireReady(trn) {
+  const problem = trn.status === 'published' ? trainingProblem(trn.blocks) : '';
+  if (problem) throw new Error(problem);
+}
+
 export async function saveTraining(state, trn, { isNew = false } = {}) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can save training modules.');
-  if (!trn || !trn.id) throw new Error('Training module id is required.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can save training modules.'));
+  if (!trn || !trn.id) throw new Error(tr('Training module id is required.'));
   const data = trainingWriteData(trn);
-  if (!data.title) throw new Error('Training title is required.');
+  if (!data.title) throw new Error(tr('Training title is required.'));
+  requireReady(data);
   if (isNew) {
     data.createdBy = uid;
     data.createdAt = serverTimestamp();
@@ -943,12 +964,14 @@ export async function saveTraining(state, trn, { isNew = false } = {}) {
 
 export async function publishTraining(state, trn) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can publish training modules.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can publish training modules.'));
+  requireReady({ ...trn, status: 'published' });
   const blocks = plain(trn.blocks || []);
   const batch = writeBatch(db());
   batch.set(ref(orgId, 'trainings', trn.id), {
     status: 'published',
     blocks,
+    routed: ROUTED,
     publishedAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   }, { merge: true });
@@ -958,7 +981,7 @@ export async function publishTraining(state, trn) {
 
 export async function deleteTraining(state, id) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can delete training modules.');
+  requireAdmin(role, tr('Only workspace owners and admins can delete training modules.'));
   const batch = writeBatch(db());
   batch.delete(ref(orgId, 'trainings', id));
   try {
@@ -980,7 +1003,7 @@ export async function deleteTraining(state, id) {
 
 export async function saveProgressDraft(state, trainingId, employeeId, rec) {
   const { orgId } = ctx(state);
-  if (!employeeId) throw new Error('Your account is not linked to an employee record.');
+  if (!employeeId) throw new Error(tr('Your account is not linked to an employee record.'));
   const startedAt = isISODate(rec.startedAt) ? rec.startedAt : todayISO();
   const data = {
     completed: false,
@@ -997,7 +1020,7 @@ export async function saveProgressDraft(state, trainingId, employeeId, rec) {
 
 export async function completeTrainingProgress(state, trainingId, employeeId, submission) {
   const { orgId } = ctx(state);
-  if (!employeeId) throw new Error('Your account is not linked to an employee record.');
+  if (!employeeId) throw new Error(tr('Your account is not linked to an employee record.'));
   const data = {
     completed: true,
     score: 100,
@@ -1005,6 +1028,7 @@ export async function completeTrainingProgress(state, trainingId, employeeId, su
     completedAtTs: serverTimestamp(),
     checkedBlocks: plain(submission.checkedBlocks || {}),
     quizDraft: plain(submission.quizDraft || {}),
+    ...(submission.parts ? { parts: plain(submission.parts) } : {}),
     startedAt: isISODate(submission.startedAt) ? submission.startedAt : todayISO(),
     updatedAt: serverTimestamp()
   };
@@ -1019,7 +1043,7 @@ export async function logActivity(state, entry) {
   const { orgId, uid, role, employeeId } = ctx(state);
   const empId = entry.empId ?? null;
   if (role === 'employee' && empId !== employeeId) {
-    throw new Error('Employees can only record activity for their own profile.');
+    throw new Error(tr('Employees can only record activity for their own profile.'));
   }
   const allowedForEmployee = ['training', 'task', 'goal'];
   const allowedForEmployer = ['training', 'task', 'goal', 'feedback', 'team', 'system'];
@@ -1030,7 +1054,7 @@ export async function logActivity(state, entry) {
     type = 'system';
   }
   const text = String(entry.text || '').trim().slice(0, 500);
-  if (!text) throw new Error('Activity text is required.');
+  if (!text) throw new Error(tr('Activity text is required.'));
   const date = isISODate(entry.date) ? entry.date : todayISO();
   const id = entry.id || makeId('act');
   const data = {
@@ -1121,13 +1145,13 @@ const USER_PROFILE_KEYS = [
  */
 export async function saveUserProfile(state, patch, { department } = {}) {
   const { orgId, uid, role, employeeId } = ctx(state);
-  if (!uid) throw new Error('You need to be signed in to update your profile.');
+  if (!uid) throw new Error(tr('You need to be signed in to update your profile.'));
   const profile = state.cloud.profile;
   const data = {};
   USER_PROFILE_KEYS.forEach(key => {
     if (patch[key] !== undefined) data[key] = plain(patch[key]);
   });
-  if (!Object.keys(data).length) throw new Error('There is nothing to update.');
+  if (!Object.keys(data).length) throw new Error(tr('There is nothing to update.'));
 
   const batch = writeBatch(db());
   const currentKey = profile.usernameLower || '';
@@ -1162,7 +1186,7 @@ export async function saveUserProfile(state, patch, { department } = {}) {
 
 export async function updateOrganization(state, patch) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can update workspace settings.');
+  requireAdmin(role, tr('Only workspace owners and admins can update workspace settings.'));
   const allowed = ['name', 'industry', 'timezone', 'language', 'departments', 'teams', 'settings', 'teamSize'];
   const data = {};
   allowed.forEach(key => {
@@ -1170,27 +1194,27 @@ export async function updateOrganization(state, patch) {
   });
   if (data.name !== undefined) {
     const name = String(data.name || '').trim();
-    if (name.length < 2 || name.length > 100) throw new Error('Workspace name must be between 2 and 100 characters.');
+    if (name.length < 2 || name.length > 100) throw new Error(tr('Workspace name must be between 2 and 100 characters.'));
     data.name = name;
   }
   if (data.timezone !== undefined) data.timezone = String(data.timezone || '');
   if (data.language !== undefined) data.language = String(data.language || '');
   if (data.departments !== undefined) {
     if (!Array.isArray(data.departments) || !data.departments.length) {
-      throw new Error('At least one department is required.');
+      throw new Error(tr('At least one department is required.'));
     }
     const cleaned = Array.from(new Set(data.departments.map(d => String(d || '').trim()).filter(Boolean)));
-    if (!cleaned.length) throw new Error('At least one department is required.');
-    if (cleaned.length > 25) throw new Error('A workspace can have at most 25 departments.');
+    if (!cleaned.length) throw new Error(tr('At least one department is required.'));
+    if (cleaned.length > 25) throw new Error(tr('A workspace can have at most 25 departments.'));
     data.departments = cleaned;
   }
   if (data.teams !== undefined) {
     if (!Array.isArray(data.teams) || !data.teams.length) {
-      throw new Error('At least one team is required.');
+      throw new Error(tr('At least one team is required.'));
     }
     const cleaned = Array.from(new Set(data.teams.map(t => String(t || '').trim()).filter(Boolean)));
-    if (!cleaned.length) throw new Error('At least one team is required.');
-    if (cleaned.length > 30) throw new Error('A workspace can have at most 30 teams.');
+    if (!cleaned.length) throw new Error(tr('At least one team is required.'));
+    if (cleaned.length > 30) throw new Error(tr('A workspace can have at most 30 teams.'));
     data.teams = cleaned;
   }
   data.updatedAt = serverTimestamp();
@@ -1213,12 +1237,12 @@ export async function saveOrgSettings(state, { kpiConfig, notifPrefs, phaseMonth
 
 export async function createDepartment(state, { name, description }) {
   const { orgId, uid, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can create departments.');
+  requireAdmin(role, tr('Only workspace owners and admins can create departments.'));
   const cleanName = String(name || '').trim().slice(0, 60);
-  if (!cleanName) throw new Error('Department name is required.');
+  if (!cleanName) throw new Error(tr('Department name is required.'));
   const existing = (state.organization && state.organization.departments) || [];
   if (existing.some(d => String(d).toLowerCase() === cleanName.toLowerCase())) {
-    throw new Error('A department with that name already exists.');
+    throw new Error(tr('A department with that name already exists.'));
   }
   const id = makeId('dept');
   const descriptionText = String(description || '').trim().slice(0, 300);
@@ -1238,10 +1262,10 @@ export async function createDepartment(state, { name, description }) {
 
 export async function deleteDepartment(state, department) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can delete departments.');
-  if (!department || !department.id) throw new Error('Department is required.');
+  requireAdmin(role, tr('Only workspace owners and admins can delete departments.'));
+  if (!department || !department.id) throw new Error(tr('Department is required.'));
   const assigned = (state.employees || []).filter(e => e.department === department.name);
-  if (assigned.length) throw new Error('Move this department’s members to another department first.');
+  if (assigned.length) throw new Error(tr('Move this department’s members to another department first.'));
   const existing = (state.organization && state.organization.departments) || [];
   const remaining = existing.filter(d => d !== department.name);
   const batch = writeBatch(db());
@@ -1256,7 +1280,7 @@ export async function deleteDepartment(state, department) {
 /** Moves the checked members into the department and the unchecked ones out of it. */
 export async function setDepartmentMembers(state, departmentName, memberIds) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can change department members.');
+  requireAdmin(role, tr('Only workspace owners and admins can change department members.'));
   const wanted = new Set(memberIds || []);
   const fallback = ((state.organization && state.organization.departments) || []).find(d => d !== departmentName) || 'Unassigned';
   const changes = [];
@@ -1284,7 +1308,7 @@ export async function setDepartmentMembers(state, departmentName, memberIds) {
 
 function cleanGroupInput(input) {
   const name = String(input.name || '').trim().slice(0, 60);
-  if (!name) throw new Error('Group name is required.');
+  if (!name) throw new Error(tr('Group name is required.'));
   return {
     name,
     description: String(input.description || '').trim().slice(0, 300),
@@ -1294,7 +1318,7 @@ function cleanGroupInput(input) {
 
 export async function createGroup(state, input) {
   const { orgId, uid, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can create groups.');
+  requireAdmin(role, tr('Only workspace owners and admins can create groups.'));
   const cleaned = cleanGroupInput(input);
   const id = makeId('grp');
   const data = { ...cleaned, createdBy: uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
@@ -1304,8 +1328,8 @@ export async function createGroup(state, input) {
 
 export async function updateGroup(state, groupId, input) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can update groups.');
-  if (!groupId) throw new Error('Group is required.');
+  requireAdmin(role, tr('Only workspace owners and admins can update groups.'));
+  if (!groupId) throw new Error(tr('Group is required.'));
   const cleaned = cleanGroupInput(input);
   await updateDoc(ref(orgId, 'groups', groupId), { ...cleaned, updatedAt: serverTimestamp() });
   return { id: groupId, ...cleaned };
@@ -1313,7 +1337,7 @@ export async function updateGroup(state, groupId, input) {
 
 export async function deleteGroup(state, groupId) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can delete groups.');
+  requireAdmin(role, tr('Only workspace owners and admins can delete groups.'));
   await deleteDoc(ref(orgId, 'groups', groupId));
 }
 
@@ -1325,7 +1349,7 @@ const PROJECT_ROLES = ['Admin', 'Editor', 'Viewer'];
 
 function cleanProjectInput(input) {
   const name = String(input.name || '').trim().slice(0, 80);
-  if (!name) throw new Error('Project name is required.');
+  if (!name) throw new Error(tr('Project name is required.'));
   const memberEmployeeIds = Array.from(new Set((input.memberEmployeeIds || []).map(String).filter(Boolean))).slice(0, 200);
   const roles = input.memberRoles && typeof input.memberRoles === 'object' ? input.memberRoles : {};
   const memberRoles = {};
@@ -1343,7 +1367,7 @@ function cleanProjectInput(input) {
 
 export async function createProject(state, input) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can create projects.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create projects.'));
   const cleaned = cleanProjectInput(input);
   const id = makeId('prj');
   await setDoc(ref(orgId, 'projects', id), {
@@ -1357,8 +1381,8 @@ export async function createProject(state, input) {
 
 export async function updateProject(state, projectId, input) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can update projects.');
-  if (!projectId) throw new Error('Project is required.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can update projects.'));
+  if (!projectId) throw new Error(tr('Project is required.'));
   const cleaned = cleanProjectInput(input);
   await updateDoc(ref(orgId, 'projects', projectId), { ...cleaned, updatedAt: serverTimestamp() });
   return { id: projectId, ...cleaned };
@@ -1366,7 +1390,7 @@ export async function updateProject(state, projectId, input) {
 
 export async function deleteProject(state, projectId) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can delete projects.');
+  requireAdmin(role, tr('Only workspace owners and admins can delete projects.'));
   await deleteDoc(ref(orgId, 'projects', projectId));
 }
 
@@ -1376,10 +1400,10 @@ export async function deleteProject(state, projectId) {
 
 export async function createSpace(state, { name, description, access, accessValue }) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can create spaces.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create spaces.'));
   const id = makeId('spc');
   const cleanName = String(name || '').trim().slice(0, 80);
-  if (!cleanName) throw new Error('Space name is required.');
+  if (!cleanName) throw new Error(tr('Space name is required.'));
   const accessKey = ['all', 'leads', 'department', 'team'].includes(access) ? access : 'all';
   const data = {
     name: cleanName,
@@ -1396,11 +1420,11 @@ export async function createSpace(state, { name, description, access, accessValu
 
 export async function updateSpace(state, spaceId, patch) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can update spaces.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can update spaces.'));
   const data = {};
   if (patch.name !== undefined) {
     const name = String(patch.name || '').trim().slice(0, 80);
-    if (!name) throw new Error('Space name is required.');
+    if (!name) throw new Error(tr('Space name is required.'));
     data.name = name;
   }
   if (patch.description !== undefined) data.description = String(patch.description || '').trim().slice(0, 500);
@@ -1421,17 +1445,17 @@ export async function updateSpace(state, spaceId, patch) {
 
 export async function deleteSpace(state, spaceId) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can delete spaces.');
+  requireAdmin(role, tr('Only workspace owners and admins can delete spaces.'));
   await deleteDoc(ref(orgId, 'spaces', spaceId));
 }
 
 export async function createAnnouncement(state, { spaceId, title, body, pinned, attachments, audienceGroupIds, audienceDepartmentIds }) {
   const { orgId, uid, employeeId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can post announcements.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can post announcements.'));
   const cleanTitle = String(title || '').trim().slice(0, 180);
   const cleanBody = String(body || '').trim().slice(0, 6000);
-  if (!cleanTitle) throw new Error('Announcement title is required.');
-  if (!cleanBody) throw new Error('Announcement message is required.');
+  if (!cleanTitle) throw new Error(tr('Announcement title is required.'));
+  if (!cleanBody) throw new Error(tr('Announcement message is required.'));
   const id = makeId('ann');
   const date = todayISO();
   const own = state.employees.find(e => e.id === employeeId);
@@ -1465,9 +1489,9 @@ export async function createAnnouncement(state, { spaceId, title, body, pinned, 
 
 export async function createSpaceDoc(state, { spaceId, title, folder, format, folderId }) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can add space resources.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can add space resources.'));
   const cleanTitle = String(title || '').trim().slice(0, 180);
-  if (!cleanTitle) throw new Error('Document title is required.');
+  if (!cleanTitle) throw new Error(tr('Document title is required.'));
   const id = makeId('doc');
   const date = todayISO();
   const data = {
@@ -1486,9 +1510,9 @@ export async function createSpaceDoc(state, { spaceId, title, folder, format, fo
 
 export async function createSpaceFolder(state, { spaceId, name, parentId }) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can create folders.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create folders.'));
   const cleanName = String(name || '').trim().slice(0, 80);
-  if (!cleanName) throw new Error('Folder name is required.');
+  if (!cleanName) throw new Error(tr('Folder name is required.'));
   const id = makeId('fld');
   const data = {
     name: cleanName,
@@ -1503,14 +1527,14 @@ export async function createSpaceFolder(state, { spaceId, name, parentId }) {
 
 export async function deleteSpaceFolder(state, spaceId, folderId) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can delete folders.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can delete folders.'));
   await deleteDoc(ref(orgId, 'spaces', spaceId, 'folders', folderId));
 }
 
 export async function createSpaceNote(state, { spaceId, title, body, author }) {
   const { orgId, uid } = ctx(state);
   const cleanTitle = String(title || '').trim().slice(0, 140);
-  if (!cleanTitle) throw new Error('Note title is required.');
+  if (!cleanTitle) throw new Error(tr('Note title is required.'));
   const id = makeId('note');
   const date = todayISO();
   const data = {
@@ -1531,7 +1555,7 @@ export async function createSpaceNote(state, { spaceId, title, body, author }) {
 
 export async function createChannel(state, { kind, name, topic, peerEmployeeId, memberEmployeeIds: selectedMembers }) {
   const { orgId, uid, employeeId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can create conversations.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create conversations.'));
   const id = makeId('ch');
   const isDirect = kind === 'Direct Message';
   const isGroup = kind === 'Group Chat';
@@ -1570,11 +1594,11 @@ export async function createChannel(state, { kind, name, topic, peerEmployeeId, 
 
 export async function sendMessage(state, { channelId, text, attachment, replyTo }) {
   const { orgId, uid, role, employeeId } = ctx(state);
-  if (!channelId) throw new Error('Choose a conversation first.');
+  if (!channelId) throw new Error(tr('Choose a conversation first.'));
   const cleanText = String(text || '').trim().slice(0, 4000);
-  if (!cleanText) throw new Error('Message text is required.');
+  if (!cleanText) throw new Error(tr('Message text is required.'));
   const isEmployee = role === 'employee';
-  if (isEmployee && !employeeId) throw new Error('Your account is not linked to an employee record.');
+  if (isEmployee && !employeeId) throw new Error(tr('Your account is not linked to an employee record.'));
   const own = state.employees.find(e => e.id === employeeId);
   const admin = state.adminProfile || {};
   const senderName = (isEmployee ? (own && own.name) : admin.name)
@@ -1612,15 +1636,15 @@ export async function sendMessage(state, { channelId, text, attachment, replyTo 
 
 export async function deleteMessage(state, channelId, messageId) {
   const { orgId } = ctx(state);
-  if (!channelId || !messageId) throw new Error('Message is required.');
+  if (!channelId || !messageId) throw new Error(tr('Message is required.'));
   await deleteDoc(ref(orgId, 'channels', channelId, 'messages', messageId));
 }
 
 export async function pinMessage(state, channelId, messageId, pinned) {
   const { orgId, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can pin messages.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can pin messages.'));
   const channel = (state.channels || []).find(c => c.id === channelId);
-  if (!channel) throw new Error('Conversation not found.');
+  if (!channel) throw new Error(tr('Conversation not found.'));
   const current = Array.isArray(channel.pinnedMessageIds) ? channel.pinnedMessageIds : [];
   const next = pinned
     ? Array.from(new Set([...current, messageId])).slice(0, 50)
@@ -1635,13 +1659,13 @@ export async function pinMessage(state, channelId, messageId, pinned) {
 
 export async function createEvent(state, input) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can create events.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create events.'));
   const title = String(input.title || '').trim().slice(0, 140);
-  if (!title) throw new Error('Event title is required.');
+  if (!title) throw new Error(tr('Event title is required.'));
   const date = isISODate(input.date) ? input.date : todayISO();
   const start = String(input.start || '').trim() || '09:00';
   const end = String(input.end || '').trim() || '10:00';
-  if (!(end > start)) throw new Error('End time must be later than the start time.');
+  if (!(end > start)) throw new Error(tr('End time must be later than the start time.'));
   const id = makeId('evt');
   const data = {
     title,
@@ -1665,7 +1689,7 @@ export async function createEvent(state, input) {
 
 export async function deleteEvent(state, id) {
   const { orgId, role } = ctx(state);
-  requireAdmin(role, 'Only workspace owners and admins can delete events.');
+  requireAdmin(role, tr('Only workspace owners and admins can delete events.'));
   await deleteDoc(ref(orgId, 'events', id));
 }
 
@@ -1675,10 +1699,10 @@ export async function deleteEvent(state, id) {
 
 export async function createTask(state, input) {
   const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, 'Only workspace owners, admins or managers can assign tasks.');
+  requireEmployer(role, tr('Only workspace owners, admins or managers can assign tasks.'));
   const title = String(input.title || '').trim().slice(0, 160);
-  if (!title) throw new Error('Task title is required.');
-  if (!input.assigneeId) throw new Error('Choose an employee to assign this task to.');
+  if (!title) throw new Error(tr('Task title is required.'));
+  if (!input.assigneeId) throw new Error(tr('Choose an employee to assign this task to.'));
   const emp = state.employees.find(e => e.id === input.assigneeId) || null;
   const id = makeId('tsk');
   const today = todayISO();
@@ -1716,12 +1740,12 @@ export async function createTask(state, input) {
 export async function advanceTask(state, taskId, nextStatus) {
   const { orgId, role, employeeId } = ctx(state);
   if (!['todo', 'in_progress', 'done'].includes(nextStatus)) {
-    throw new Error('Unknown task status.');
+    throw new Error(tr('Unknown task status.'));
   }
   if (role === 'employee') {
     const task = (state.tasks || []).find(t => t.id === taskId);
     if (!task || task.assigneeId !== employeeId) {
-      throw new Error('You can only update tasks assigned to you.');
+      throw new Error(tr('You can only update tasks assigned to you.'));
     }
   }
   const completedAt = nextStatus === 'done' ? todayISO() : null;

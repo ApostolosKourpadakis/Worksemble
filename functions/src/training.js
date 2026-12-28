@@ -58,14 +58,29 @@ export const submitTrainingCompletion = onCall(async request => {
   /* Load the private quiz answer keys (never sent to employees). */
   const keysSnap = await trainingRef.collection('answers').get();
   const answerKeys = {};
-  keysSnap.forEach(doc => { answerKeys[doc.id] = doc.data().correctIndex; });
+  keysSnap.forEach(doc => { answerKeys[doc.id] = doc.data().correctIndex ?? doc.data().answer; });
 
   /* ---- Server-side grading of every interactive block ---- */
   const checkedBlocks = {};
   const answers = {};
   const missing = [];
 
-  blocks.forEach((blk, idx) => {
+  /* A training with paths is graded in parts, each with every valid way through it (see js/modules/paths.ts). */
+  const parts = (await trainingRef.collection('grading').doc('current').get()).data()?.parts;
+  const inOrder = map => JSON.stringify(Object.entries(map || {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+  if (Array.isArray(parts)) {
+    const partsInput = Array.isArray(data.parts) ? data.parts : [];
+    const taken = parts.map((part, i) => part.ways.find(way =>
+      inOrder(way.answers) === inOrder(partsInput[i]?.answers) && inOrder(way.checks) === inOrder(partsInput[i]?.checks)));
+    if (partsInput.length === parts.length && taken.every(Boolean)) {
+      taken.forEach(way => {
+        Object.assign(answers, way.answers);
+        Object.assign(checkedBlocks, way.checks);
+      });
+    } else missing.push('a complete path through the training');
+  }
+
+  (Array.isArray(parts) ? [] : blocks).forEach((blk, idx) => {
     const stepLabel = `step ${idx + 1}`;
     const title = blk.title || 'Untitled step';
     if (blk.type === 'checklist') {
@@ -94,6 +109,12 @@ export const submitTrainingCompletion = onCall(async request => {
         throw new HttpsError('failed-precondition', 'This knowledge check has no stored answer key. Ask an administrator to republish the module.');
       }
       if (answer !== correct) missing.push(`correct answer to the knowledge check in ${stepLabel} “${title}”`);
+    } else if (['multi', 'match', 'order', 'typed'].includes(blk.type)) {
+      // Lists of option numbers, or text. The client sends them in the form answerKey() in exercise-logic.ts stores.
+      const correct = answerKeys[blk.id];
+      if (correct === undefined || JSON.stringify(answersInput[blk.id]) !== JSON.stringify(correct)) {
+        missing.push(`correct answer to the exercise in ${stepLabel} “${title}”`);
+      } else answers[blk.id] = correct;
     }
   });
 

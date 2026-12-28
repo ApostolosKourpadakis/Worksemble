@@ -60,6 +60,11 @@ await check('the app opens offline', async () => {
   await context.setOffline(true);
   await page.reload();
   await page.waitForSelector('#auth-signin-form');
+  await page.selectOption('#auth-language', 'el');
+  await page.waitForFunction(() => document.documentElement.lang === 'el');
+  await page.getByText('Σύνδεση στο Worksemble').waitFor();
+  await page.selectOption('#auth-language', 'en');
+  await page.getByText('Sign in to Worksemble').waitFor();
   await context.setOffline(false);
 });
 await check('a new version waits for the person, then updates', async () => {

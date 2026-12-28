@@ -2,6 +2,7 @@
  * The service worker only stores Worksemble's own files (see vite.config.js); workspace data is never cached.
  */
 import { registerSW } from 'virtual:pwa-register';
+import { tr } from './i18n/i18n.ts';
 
 const DISMISSED_KEY = 'worksemble-install-dismissed';
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
@@ -18,30 +19,30 @@ function isDismissed() {
 /* ------------------------------ install ------------------------------ */
 
 const icon = name => window.Worksemble.UI.icon(name, 18);
-const installButton = '<button type="button" class="btn sm" data-pwa="install">Install app</button>';
-const appleSteps = 'Tap the Share button in Safari, then "Add to Home Screen".';
+const installButton = `<button type="button" class="btn sm" data-pwa="install">${tr('Install app')}</button>`;
+const appleSteps = tr('Tap the Share button in Safari, then "Add to Home Screen".');
 
 const SLOTS = {
   banner() {
     if (isInstalled() || isDismissed() || !(installEvent || isAppleMobile)) return '';
     return `
-      <section class="verify-banner" aria-label="Install Worksemble">
+      <section class="verify-banner" aria-label="${tr('Install Worksemble')}">
         <span class="verify-icon">${icon('home')}</span>
         <div class="grow">
-          <strong>Install Worksemble on this device</strong>
-          <span>${installEvent ? 'Open it from your home screen or desktop, in its own window.' : appleSteps}</span>
+          <strong>${tr('Install Worksemble on this device')}</strong>
+          <span>${installEvent ? tr('Open it from your home screen or desktop, in its own window.') : appleSteps}</span>
         </div>
         <div class="row wrap">
           ${installEvent ? installButton : ''}
-          <button type="button" class="btn sm ghost" data-pwa="dismiss">Dismiss</button>
+          <button type="button" class="btn sm ghost" data-pwa="dismiss">${tr('Dismiss')}</button>
         </div>
       </section>
     `;
   },
   settings() {
-    if (isInstalled()) return '<p class="form-hint">You are using the installed app.</p>';
+    if (isInstalled()) return `<p class="form-hint">${tr('You are using the installed app.')}</p>`;
     if (installEvent) return installButton;
-    return `<p class="form-hint">${isAppleMobile ? appleSteps : 'Use "Install" in your browser\'s menu or address bar. Chrome and Edge support this; if it is missing, the app may already be installed.'}</p>`;
+    return `<p class="form-hint">${isAppleMobile ? appleSteps : tr('Use "Install" in your browser\'s menu or address bar. Chrome and Edge support this; if it is missing, the app may already be installed.')}</p>`;
   }
 };
 
@@ -72,9 +73,9 @@ function showUpdateNotice() {
   notice.className = 'update-notice';
   notice.setAttribute('role', 'status');
   notice.innerHTML = `
-    <span>A new version of Worksemble is ready. Save your work first.</span>
-    <button type="button" class="btn sm" data-pwa="update">Update now</button>
-    <button type="button" class="btn sm ghost" data-pwa="later">Later</button>
+    <span>${tr('A new version of Worksemble is ready. Save your work first.')}</span>
+    <button type="button" class="btn sm" data-pwa="update">${tr('Update now')}</button>
+    <button type="button" class="btn sm ghost" data-pwa="later">${tr('Later')}</button>
   `;
   document.body.append(notice);
 }

@@ -1,4 +1,6 @@
 /* Worksemble Schedule Module: Calendar (Month/Week/Day), Events, Workload */
+import { tr, trv, locale } from '../i18n/i18n.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.Schedule = (() => {
@@ -6,28 +8,28 @@ window.Worksemble.Schedule = (() => {
   const { esc, icon, avatar, pageHeader, kpiCard } = UI;
 
   const EVENT_TYPES = [
-    { key: 'group_meeting', label: 'Group Meeting' },
-    { key: 'department_meeting', label: 'Department Meeting' },
-    { key: 'training', label: 'Training Session' },
-    { key: 'deadline', label: 'Deadline' },
-    { key: 'workshop', label: 'Workshop' },
-    { key: 'feedback', label: 'Feedback' },
-    { key: 'in_person', label: 'In-person Event' },
-    { key: 'custom', label: 'Custom' }
+    { key: 'group_meeting', label: tr('Group Meeting') },
+    { key: 'department_meeting', label: tr('Department Meeting') },
+    { key: 'training', label: tr('Training Session') },
+    { key: 'deadline', label: tr('Deadline') },
+    { key: 'workshop', label: tr('Workshop') },
+    { key: 'feedback', label: tr('Feedback') },
+    { key: 'in_person', label: tr('In-person Event') },
+    { key: 'custom', label: tr('Custom') }
   ];
 
   const EVENT_META = {
-    group_meeting: { label: 'Group Meeting', badge: 'blue', chip: 'meeting' },
-    department_meeting: { label: 'Department Meeting', badge: 'blue', chip: 'meeting' },
-    training: { label: 'Training Session', badge: 'yellow', chip: 'training' },
-    deadline: { label: 'Deadline', badge: 'red', chip: 'deadline' },
-    workshop: { label: 'Workshop', badge: 'yellow', chip: 'training' },
-    feedback: { label: 'Feedback', badge: '', chip: 'meeting' },
-    in_person: { label: 'In-person Event', badge: '', chip: 'company' },
-    custom: { label: 'Custom', badge: '', chip: 'company' },
+    group_meeting: { label: tr('Group Meeting'), badge: 'blue', chip: 'meeting' },
+    department_meeting: { label: tr('Department Meeting'), badge: 'blue', chip: 'meeting' },
+    training: { label: tr('Training Session'), badge: 'yellow', chip: 'training' },
+    deadline: { label: tr('Deadline'), badge: 'red', chip: 'deadline' },
+    workshop: { label: tr('Workshop'), badge: 'yellow', chip: 'training' },
+    feedback: { label: tr('Feedback'), badge: '', chip: 'meeting' },
+    in_person: { label: tr('In-person Event'), badge: '', chip: 'company' },
+    custom: { label: tr('Custom'), badge: '', chip: 'company' },
     // Legacy keys kept so events created before the documented type list still render.
-    meeting: { label: 'Team Meeting', badge: 'blue', chip: 'meeting' },
-    company: { label: 'Company Event', badge: '', chip: 'company' }
+    meeting: { label: tr('Team Meeting'), badge: 'blue', chip: 'meeting' },
+    company: { label: tr('Company Event'), badge: '', chip: 'company' }
   };
 
   // An employee "has" an event when they are a participant, in an addressed
@@ -82,9 +84,9 @@ window.Worksemble.Schedule = (() => {
 
     const cursorDate = new Date(cursor + 'T12:00:00');
     const periodLabel = view === 'month'
-      ? cursorDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+      ? cursorDate.toLocaleDateString(locale(), { month: 'long', year: 'numeric' })
       : view === 'day'
-        ? cursorDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
+        ? cursorDate.toLocaleDateString(locale(), { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
         : (() => {
             const dow = (cursorDate.getDay() + 6) % 7;
             const start = shiftCursor(cursor, -dow);
@@ -94,27 +96,27 @@ window.Worksemble.Schedule = (() => {
 
     return `
       ${pageHeader(
-        'Schedule / Calendar',
-        isEmployee ? 'My Schedule & Calendar' : 'Organization Calendar',
-        'Navigate between Month, Week, and Day views. Event types are color-coded across meetings, trainings, deadlines, and company activities.',
+        tr('Schedule / Calendar'),
+        isEmployee ? tr('My Schedule & Calendar') : tr('Organization Calendar'),
+        tr('Navigate between Month, Week, and Day views. Event types are color-coded across meetings, trainings, deadlines, and company activities.'),
         !isEmployee
-          ? `<button type="button" class="btn" data-action="open-create-event">${icon('plus', 15)} New Event</button>`
+          ? `<button type="button" class="btn" data-action="open-create-event">${icon('plus', 15)} ${tr('New Event')}</button>`
           : ''
       )}
 
       <div class="card" style="margin-bottom:16px">
         <div class="row between wrap" style="margin-bottom:14px">
-          <div class="row">
-            <button type="button" class="icon-btn" data-action="cal-nav" data-dir="-1" aria-label="Previous period">${icon('chevronLeft', 16)}</button>
+          <div class="row wrap">
+            <button type="button" class="icon-btn" data-action="cal-nav" data-dir="-1" aria-label="${tr('Previous period')}">${icon('chevronLeft', 16)}</button>
             <strong style="min-width:165px;text-align:center;font-size:15px">${esc(periodLabel)}</strong>
-            <button type="button" class="icon-btn" data-action="cal-nav" data-dir="1" aria-label="Next period">${icon('chevronRight', 16)}</button>
-            <button type="button" class="btn sm secondary" data-action="cal-today">Today</button>
+            <button type="button" class="icon-btn" data-action="cal-nav" data-dir="1" aria-label="${tr('Next period')}">${icon('chevronRight', 16)}</button>
+            <button type="button" class="btn sm secondary" data-action="cal-today">${tr('Today')}</button>
           </div>
 
           <div class="row wrap">
             <div class="tabs">
-              ${['month', 'week', 'day'].map(v => `
-                <button type="button" class="tab-btn ${view === v ? 'active' : ''}" data-action="cal-view" data-view="${v}" style="text-transform:capitalize">${v}</button>
+              ${[['month', tr('Month')], ['week', tr('Week')], ['day', tr('Day')]].map(([v, label]) => `
+                <button type="button" class="tab-btn ${view === v ? 'active' : ''}" data-action="cal-view" data-view="${v}">${label}</button>
               `).join('')}
             </div>
           </div>
@@ -122,14 +124,14 @@ window.Worksemble.Schedule = (() => {
 
         <div class="row between wrap" style="margin-bottom:14px">
           <div class="filter-pills">
-            <button type="button" class="pill-btn ${(state.ui.calendarFilter || 'all') === 'all' ? 'active' : ''}" data-action="cal-filter" data-type="all">All Types</button>
+            <button type="button" class="pill-btn ${(state.ui.calendarFilter || 'all') === 'all' ? 'active' : ''}" data-action="cal-filter" data-type="all">${tr('All Types')}</button>
             ${EVENT_TYPES.map(t => `
               <button type="button" class="pill-btn ${state.ui.calendarFilter === t.key ? 'active' : ''}" data-action="cal-filter" data-type="${t.key}">${esc(t.label)}</button>
             `).join('')}
           </div>
           ${isEmployee ? `
             <button type="button" class="pill-btn ${state.ui.calendarOnlyMine !== false ? 'active' : ''}" data-action="cal-toggle-mine">
-              ${state.ui.calendarOnlyMine !== false ? 'Showing: My Events' : 'Showing: All Org Events'}
+              ${state.ui.calendarOnlyMine !== false ? tr('Showing: My Events') : tr('Showing: All Org Events')}
             </button>
           ` : ''}
         </div>
@@ -169,7 +171,7 @@ window.Worksemble.Schedule = (() => {
 
     return `
       <div class="cal-month-grid">
-        ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="cal-dow">${d}</div>`).join('')}
+        ${[tr('Mon'), tr('Tue'), tr('Wed'), tr('Thu'), tr('Fri'), tr('Sat'), tr('Sun')].map(d => `<div class="cal-dow">${d}</div>`).join('')}
         ${cells.map(c => `
           <div class="cal-cell ${c.outside ? 'outside' : ''} ${c.isToday ? 'today' : ''}">
             <span class="cal-day-num">${c.dayNum}</span>
@@ -178,15 +180,15 @@ window.Worksemble.Schedule = (() => {
                 ${esc(ev.start)} ${esc(ev.title)}
               </button>
             `).join('')}
-            ${c.dayEvents.length > 3 ? `<span style="font-size:10.5px;color:var(--muted)">+${c.dayEvents.length - 3} more</span>` : ''}
+            ${c.dayEvents.length > 3 ? `<span style="font-size:10.5px;color:var(--muted)">${tr('+{0} more', c.dayEvents.length - 3)}</span>` : ''}
           </div>
         `).join('')}
       </div>
 
       <div class="cal-month-mobile-hint" style="display:none"></div>
       <div class="stack" style="margin-top:12px">
-        <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase">Month Agenda (${monthAgenda.length} events)</div>
-        ${monthAgenda.map(ev => renderEventRow(ev)).join('') || '<div class="empty-state"><strong>No events scheduled this month</strong></div>'}
+        <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase">${tr('Month Agenda ({0} events)', monthAgenda.length)}</div>
+        ${monthAgenda.map(ev => renderEventRow(ev)).join('') || `<div class="empty-state"><strong>${tr('No events scheduled this month')}</strong></div>`}
       </div>
     `;
   }
@@ -205,7 +207,7 @@ window.Worksemble.Schedule = (() => {
           return `
             <div class="cal-week-col ${iso === todayIso ? 'today' : ''}">
               <div style="text-align:center;padding-bottom:10px;border-bottom:1px solid var(--border);margin-bottom:10px">
-                <div style="font-size:11px;color:var(--muted);text-transform:uppercase">${dt.toLocaleDateString('en-US', { weekday: 'short' })}</div>
+                <div style="font-size:11px;color:var(--muted);text-transform:uppercase">${dt.toLocaleDateString(locale(), { weekday: 'short' })}</div>
                 <strong style="font-size:17px">${dt.getDate()}</strong>
               </div>
               <div class="stack" style="gap:6px">
@@ -214,7 +216,7 @@ window.Worksemble.Schedule = (() => {
                     <div style="font-size:10px;opacity:0.8">${esc(ev.start)}–${esc(ev.end)}</div>
                     <div>${esc(ev.title)}</div>
                   </button>
-                `).join('') || '<div style="text-align:center;color:var(--muted);font-size:12px;padding-top:18px">—</div>'}
+                `).join('') || `<div style="text-align:center;color:var(--muted);font-size:12px;padding-top:18px">—</div>`}
               </div>
             </div>
           `;
@@ -230,8 +232,8 @@ window.Worksemble.Schedule = (() => {
         ${dayEvents.map(ev => renderEventRow(ev)).join('') || `
           <div class="empty-state">
             ${icon('calendar', 26)}
-            <strong>No events on ${Store.formatDate(cursor)}</strong>
-            <span>Switch to Week/Month view or create a new event.</span>
+            <strong>${tr('No events on {0}', Store.formatDate(cursor))}</strong>
+            <span>${tr('Switch to Week/Month view or create a new event.')}</span>
           </div>
         `}
       </div>
@@ -246,10 +248,10 @@ window.Worksemble.Schedule = (() => {
           <span class="badge ${meta.badge}">${esc(meta.label)}</span>
           <div class="row-meta">
             <strong>${esc(ev.title)}</strong>
-            <small>${Store.formatShortDate(ev.date)} · ${esc(ev.start)}–${esc(ev.end)} · ${esc(ev.location)} · ${ev.participants.length} participants</small>
+            <small>${tr('{0} · {1}–{2} · {3} · {4} participants', Store.formatShortDate(ev.date), esc(ev.start), esc(ev.end), esc(ev.location), ev.participants.length)}</small>
           </div>
         </div>
-        <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">Details</button>
+        <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">${tr('Details')}</button>
       </div>
     `;
   }
@@ -268,18 +270,18 @@ window.Worksemble.Schedule = (() => {
 
     return `
       ${pageHeader(
-        'Schedule / Events',
-        isEmployee ? 'Upcoming Events & Sessions' : 'Organizational Events Manager',
-        'Coordinate team meetings, training workshops, recurring syncs, and company-wide announcements.',
+        tr('Schedule / Events'),
+        isEmployee ? tr('Upcoming Events & Sessions') : tr('Organizational Events Manager'),
+        tr('Coordinate team meetings, training workshops, recurring syncs, and company-wide announcements.'),
         !isEmployee
-          ? `<button type="button" class="btn" data-action="open-create-event">${icon('plus', 15)} Create Event</button>`
-          : `<button type="button" class="btn secondary" data-route="calendar">${icon('calendar', 15)} Open Calendar</button>`
+          ? `<button type="button" class="btn" data-action="open-create-event">${icon('plus', 15)} ${tr('Create Event')}</button>`
+          : `<button type="button" class="btn secondary" data-route="calendar">${icon('calendar', 15)} ${tr('Open Calendar')}</button>`
       )}
 
       <div class="grid-3" style="margin-bottom:16px">
-        ${kpiCard('Total Events', events.length, 'Scheduled in workspace', 'events', 'blue')}
-        ${kpiCard('Training Sessions', events.filter(e => e.type === 'training').length, 'Linked to learning', 'training', 'yellow')}
-        ${kpiCard('Recurring Activities', events.filter(e => e.recurrence && e.recurrence !== 'One-time').length, 'Weekly / Quarterly', 'rotate', 'blue')}
+        ${kpiCard(tr('Total Events'), events.length, tr('Scheduled in workspace'), 'events', 'blue')}
+        ${kpiCard(tr('Training Sessions'), events.filter(e => e.type === 'training').length, tr('Linked to learning'), 'training', 'yellow')}
+        ${kpiCard(tr('Recurring Activities'), events.filter(e => e.recurrence && e.recurrence !== 'One-time').length, tr('Weekly / Quarterly'), 'rotate', 'blue')}
       </div>
 
       <div class="grid-2">
@@ -289,7 +291,7 @@ window.Worksemble.Schedule = (() => {
             <div class="card">
               <div class="row between" style="margin-bottom:10px">
                 <span class="badge ${meta.badge}">${esc(meta.label)}</span>
-                <span class="badge">${esc(ev.recurrence || 'One-time')}</span>
+                <span class="badge">${esc(trv(ev.recurrence) || tr('One-time'))}</span>
               </div>
               <h3 style="margin:0 0 6px;font-size:16px">${esc(ev.title)}</h3>
               <p style="margin:0 0 12px;color:var(--muted);font-size:13px">${esc(ev.description)}</p>
@@ -299,15 +301,15 @@ window.Worksemble.Schedule = (() => {
                 <span>${icon('pin', 13)} ${esc(ev.location)}</span>
               </div>
               <div class="row between">
-                <span style="font-size:12px;color:var(--muted)">${ev.participants.length} assigned participants</span>
+                <span style="font-size:12px;color:var(--muted)">${tr('{0} assigned participants', ev.participants.length)}</span>
                 <div class="row">
-                  <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">View</button>
-                  ${canDeleteEvents ? `<button type="button" class="btn sm danger" data-action="delete-event" data-id="${ev.id}">Delete</button>` : ''}
+                  <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">${tr('View')}</button>
+                  ${canDeleteEvents ? `<button type="button" class="btn sm danger" data-action="delete-event" data-id="${ev.id}">${tr('Delete')}</button>` : ''}
                 </div>
               </div>
             </div>
           `;
-        }).join('') || `<div class="card empty-state" style="grid-column:1/-1"><strong>No events scheduled</strong></div>`}
+        }).join('') || `<div class="card empty-state" style="grid-column:1/-1"><strong>${tr('No events scheduled')}</strong></div>`}
       </div>
     `;
   }
@@ -323,22 +325,22 @@ window.Worksemble.Schedule = (() => {
       : state.tasks;
 
     const lanes = [
-      { id: 'todo', label: 'To Do', badge: 'yellow' },
-      { id: 'in_progress', label: 'In Progress', badge: 'blue' },
-      { id: 'done', label: 'Completed', badge: 'success' }
+      { id: 'todo', label: tr('To Do'), badge: 'yellow' },
+      { id: 'in_progress', label: tr('In Progress'), badge: 'blue' },
+      { id: 'done', label: tr('Completed'), badge: 'success' }
     ];
 
     const prioBadge = p => p === 'high' ? 'red' : p === 'medium' ? 'yellow' : 'blue';
 
     return `
       ${pageHeader(
-        'Schedule / Workload',
-        isEmployee ? 'My Assigned Workload' : 'Workload & Task Distribution',
+        tr('Schedule / Workload'),
+        isEmployee ? tr('My Assigned Workload') : tr('Workload & Task Distribution'),
         isEmployee
-          ? 'Track your assigned operational responsibilities, priorities, and deadlines.'
-          : 'Monitor how responsibilities are distributed across employees and teams, and assign new tasks.',
+          ? tr('Track your assigned operational responsibilities, priorities, and deadlines.')
+          : tr('Monitor how responsibilities are distributed across employees and teams, and assign new tasks.'),
         !isEmployee
-          ? `<button type="button" class="btn" data-action="open-create-task">${icon('plus', 15)} Assign Task</button>`
+          ? `<button type="button" class="btn" data-action="open-create-task">${icon('plus', 15)} ${tr('Assign Task')}</button>`
           : ''
       )}
 
@@ -346,10 +348,10 @@ window.Worksemble.Schedule = (() => {
         <div class="card" style="margin-bottom:16px">
           <div class="card-head">
             <div>
-              <h3>Workload Distribution by Employee</h3>
-              <p>Operational task distribution indicator (excludes payroll or legal hour compliance calculations)</p>
+              <h3>${tr('Workload Distribution by Employee')}</h3>
+              <p>${tr('Operational task distribution indicator (excludes payroll or legal hour compliance calculations)')}</p>
             </div>
-            <span class="badge blue">${state.tasks.length} total tasks</span>
+            <span class="badge blue">${tr('{0} total tasks', state.tasks.length)}</span>
           </div>
           <div class="grid-3">
             ${state.employees.map(e => {
@@ -367,10 +369,10 @@ window.Worksemble.Schedule = (() => {
                         <small>${esc(e.team)}</small>
                       </div>
                     </div>
-                    <span class="badge ${open >= 2 ? 'yellow' : 'blue'}">${open} open</span>
+                    <span class="badge ${open >= 2 ? 'yellow' : 'blue'}">${tr('{0} open', open)}</span>
                   </div>
                   <div class="progress ${pct === 100 ? 'success' : ''}"><span style="width:${pct}%"></span></div>
-                  <div style="font-size:11.5px;color:var(--muted);margin-top:6px">${done} of ${empTasks.length} tasks completed</div>
+                  <div style="font-size:11.5px;color:var(--muted);margin-top:6px">${tr('{0} of {1} tasks completed', done, empTasks.length)}</div>
                 </div>
               `;
             }).join('')}
@@ -390,19 +392,19 @@ window.Worksemble.Schedule = (() => {
               ${laneTasks.map(t => {
                 const assignee = Store.getEmployee(t.assigneeId);
                 const nextStatus = t.status === 'todo' ? 'in_progress' : t.status === 'in_progress' ? 'done' : 'todo';
-                const nextLabel = t.status === 'todo' ? 'Start' : t.status === 'in_progress' ? 'Mark Done' : 'Reopen';
+                const nextLabel = t.status === 'todo' ? tr('Start') : t.status === 'in_progress' ? tr('Mark Done') : tr('Reopen');
                 return `
                   <div class="kanban-tile">
                     <div class="row between" style="margin-bottom:8px">
-                      <span class="badge ${prioBadge(t.priority)}" style="text-transform:capitalize">${esc(t.priority)} Priority</span>
-                      <span style="font-size:11.5px;color:var(--muted)">Due ${Store.formatShortDate(t.deadline)}</span>
+                      <span class="badge ${prioBadge(t.priority)}" style="text-transform:capitalize">${tr('{0} Priority', esc(trv(t.priority)))}</span>
+                      <span style="font-size:11.5px;color:var(--muted)">${tr('Due {0}', Store.formatShortDate(t.deadline))}</span>
                     </div>
                     <strong style="display:block;font-size:14px;margin-bottom:4px">${esc(t.title)}</strong>
                     <p style="margin:0 0 11px;font-size:12.5px;color:var(--muted)">${esc(t.description)}</p>
                     <div class="row between">
                       <div class="row" style="gap:7px">
                         ${assignee ? avatar(assignee, 26) : ''}
-                        <span style="font-size:12px;color:var(--ink-2)">${assignee ? esc(assignee.name.split(' ')[0]) : 'Unassigned'}</span>
+                        <span style="font-size:12px;color:var(--ink-2)">${assignee ? esc(assignee.name.split(' ')[0]) : tr('Unassigned')}</span>
                       </div>
                       <button type="button" class="btn sm secondary" data-action="advance-task" data-id="${t.id}" data-next="${nextStatus}">
                         ${nextLabel}
@@ -410,7 +412,7 @@ window.Worksemble.Schedule = (() => {
                     </div>
                   </div>
                 `;
-              }).join('') || '<div class="empty-state" style="padding:24px 10px"><span>No tasks in this lane</span></div>'}
+              }).join('') || `<div class="empty-state" style="padding:24px 10px"><span>${tr('No tasks in this lane')}</span></div>`}
             </section>
           `;
         }).join('')}

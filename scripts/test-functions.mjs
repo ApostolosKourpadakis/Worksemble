@@ -400,7 +400,8 @@ await test('training trigger: drafts stay private; publishing notifies assignees
   await signIn('elena.vance@northline.demo'); // manager
   const trainingId = 'trn_flow_1';
   const blocks = [
-    { id: 'blk_tq', type: 'quiz', section: 'Check', title: 'Flow Check', question: 'Pick the second option', options: ['Wrong', 'Right', 'Also wrong'] }
+    { id: 'blk_tq', type: 'quiz', section: 'Check', title: 'Flow Check', question: 'Pick the second option', options: ['Wrong', 'Right', 'Also wrong'] },
+    { id: 'blk_multi', type: 'multi', title: 'Several', options: ['A', 'B', 'C'] }
   ];
   await setDoc(doc(db, `organizations/${ORG}/trainings/${trainingId}`), {
     title: 'Test Flow Module', description: 'Flow test', category: 'Onboarding', department: 'All Departments',
@@ -414,6 +415,7 @@ await test('training trigger: drafts stay private; publishing notifies assignees
 
   // Answer key lives in a private subcollection (employers only).
   await setDoc(doc(db, `organizations/${ORG}/trainings/${trainingId}/answers/blk_tq`), { correctIndex: 1 });
+  await setDoc(doc(db, `organizations/${ORG}/trainings/${trainingId}/answers/blk_multi`), { answer: [0, 2] });
   await updateDoc(doc(db, `organizations/${ORG}/trainings/${trainingId}`), { status: 'published' });
 
   const ntf = await waitFor(async () => {
@@ -438,9 +440,12 @@ await test('training trigger: drafts stay private; publishing notifies assignees
   await expectFirestoreError(getDoc(doc(db, `organizations/${ORG}/trainings/${trainingId}/answers/blk_tq`)));
 
   await expectCallableError(call('submitTrainingCompletion', {
-    orgId: ORG, trainingId, answers: { blk_tq: 0 }, checkedBlocks: {}
+    orgId: ORG, trainingId, answers: { blk_tq: 0, blk_multi: [0, 2] }, checkedBlocks: {}
   }), 'failed-precondition');
-  const done = await call('submitTrainingCompletion', { orgId: ORG, trainingId, answers: { blk_tq: 1 }, checkedBlocks: {} });
+  await expectCallableError(call('submitTrainingCompletion', {
+    orgId: ORG, trainingId, answers: { blk_tq: 1, blk_multi: [0] }, checkedBlocks: {}
+  }), 'failed-precondition');
+  const done = await call('submitTrainingCompletion', { orgId: ORG, trainingId, answers: { blk_tq: 1, blk_multi: [0, 2] }, checkedBlocks: {} });
   if (done.data?.firstTime !== true) throw new Error('Expected first-time completion: ' + JSON.stringify(done.data));
   if (!done.data.updates.includes('skill profile')) throw new Error('Expected new skill in Growth');
 
@@ -448,6 +453,16 @@ await test('training trigger: drafts stay private; publishing notifies assignees
   if (!(growth.skills || []).some(s => s.name === 'Flow Skill' && s.level >= 80)) throw new Error('New skill not added to growth/emp_2');
   const prog = (await getDoc(doc(db, `organizations/${ORG}/trainingProgress/emp_2/modules/${trainingId}`))).data();
   if (prog?.completed !== true) throw new Error('Progress record missing');
+
+  // With paths, only a complete valid path counts.
+  await signIn('elena.vance@northline.demo');
+  await setDoc(doc(db, `organizations/${ORG}/trainings/${trainingId}/grading/current`), {
+    answers: {}, checks: {}, parts: [{ ways: [{ answers: { blk_tq: 1 }, checks: {} }, { answers: { blk_tq: 0 }, checks: { why_0: true } }] }]
+  });
+  await signIn('marcus.reed@northline.demo');
+  await expectCallableError(call('submitTrainingCompletion', { orgId: ORG, trainingId, parts: [{ answers: { blk_tq: 0 }, checks: {} }] }), 'failed-precondition');
+  await expectCallableError(call('submitTrainingCompletion', { orgId: ORG, trainingId, parts: [] }), 'failed-precondition');
+  await call('submitTrainingCompletion', { orgId: ORG, trainingId, parts: [{ answers: { blk_tq: 0 }, checks: { why_0: true } }] });
 });
 
 /* ------------------------------------------------------------------ */

@@ -1,7 +1,8 @@
 /* Browser tests for sign-up, login, logout, password recovery, setup recovery and profile completion.
  *
  * Run with: npm run test:e2e   (starts the Auth + Firestore emulators; never touches the live project)
- * Uses the installed Microsoft Edge or Google Chrome. Scenarios are independent and run in parallel.
+ * Uses the installed Microsoft Edge or Google Chrome. Scenarios are independent; four run at a time.
+ * E2E_ONLY=paths runs only the scenarios whose name contains "paths".
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -129,6 +130,60 @@ const noSidewaysScroll = async (page, where) => {
 const authUser = email => adminAuth.createUser({ email, password: PASSWORD, displayName: 'Ann Lee' });
 
 /* ----------------------------- scenarios ----------------------------- */
+
+/** Adds an employee to the organization, assigns the training and opens it on a phone. */
+async function employeePhone(org, ownerUid, training, name) {
+  const worker = person(name);
+  const { uid } = await adminAuth.createUser({ email: worker.email, password: PASSWORD, emailVerified: true });
+  const at = { createdAt: new Date(), updatedAt: new Date() };
+  const employeeId = `emp_${name}`;
+  await Promise.all([
+    org.collection('members').doc(uid).set({ ...at, uid, email: worker.email, displayName: 'Bo Ray', role: 'employee', employeeId, status: 'active', createdBy: ownerUid }),
+    org.collection('employees').doc(employeeId).set({ ...at, id: employeeId, name: 'Bo Ray', title: 'Associate', department: 'General', team: 'Core Team', email: worker.email, roleLevel: 'Employee', status: 'Active', joined: '2026-01-01' }),
+    training.ref.update({ assignedTo: [employeeId] }),
+    db.doc(`users/${uid}`).set({ ...at, email: worker.email, username: worker.username, displayName: 'Bo Ray', memberships: [] })
+  ]);
+  const phone = await openPage({ width: 360, height: 740 });
+  await signIn(phone, worker.email);
+  await phone.waitForSelector('.app-shell');
+  await phone.evaluate(id => { location.hash = `#/training?view=player&id=${id}`; }, training.id);
+  return phone;
+}
+
+/** Signs an owner up and opens the team page. */
+async function ownerWithTeam(name, orgName) {
+  const page = await openPage();
+  page.on('dialog', dialog => dialog.accept());
+  const owner = person(name);
+  const uid = await signUp(page, owner, 'organization', orgName);
+  const { orgId } = (await read(`users/${uid}`)).memberships[0];
+  await page.evaluate(() => { location.hash = '#/personnel'; });
+  await page.locator('[data-action=open-add-person]').first().waitFor();
+  return { page, uid, orgId, owner, org: db.doc(`organizations/${orgId}`) };
+}
+async function addPerson(page, name, email) {
+  await page.locator('[data-action=open-add-person]').first().click();
+  await page.fill('#modal-add-person-form [name=name]', name);
+  await page.fill('#modal-add-person-form [name=title]', 'Waiter');
+  await page.fill('#modal-add-person-form [name=email]', email);
+  await page.locator('#modal-add-person-form [type=submit]').click();
+  await page.locator('.modal [data-action=create-invite]').waitFor();
+}
+async function newCode(page) {
+  await page.click('.modal [data-action=create-invite]');
+  await page.waitForSelector('[data-invite-code]');
+  return (await page.locator('[data-invite-code]').innerText()).trim();
+}
+const closeModal = page => page.locator('.modal-foot [data-action=close-modal]').click();
+/** Signs up with an invitation code, up to the last button. */
+async function signUpToJoin(page, someone, code) {
+  await fillAccount(page, someone);
+  await page.click('[data-type=join]');
+  await page.click('.auth-submit');
+  if (code) await page.fill('#signup-code', code);
+  await page.click('.auth-submit');
+  await page.waitForSelector('[data-invite]');
+}
 
 const scenarios = {
   async 'organization: sign-up, session, partial saves, completion, logout, login'() {
@@ -405,6 +460,590 @@ const scenarios = {
     return page;
   },
 
+  async 'exercises: built, previewed, published, then solved by an employee on a phone'() {
+    const page = await openPage();
+    const boss = person('trainer');
+    const uid = await signUp(page, boss, 'organization');
+    const { orgId } = (await read(`users/${uid}`)).memberships[0];
+    await page.evaluate(() => { location.hash = '#/training'; });
+    await page.locator('main [data-action=new-training-blank]').first().click();
+    while (await page.locator('[data-action=builder-del-block]').count()) await page.locator('[data-action=builder-del-block]').first().click();
+    for (const type of ['quiz', 'multi', 'match', 'order', 'typed']) await page.click(`[data-action=builder-add-block][data-type=${type}]`);
+    const card = n => page.locator('.builder-block').nth(n);
+
+    // Quiz: drop the first option; the second one stays the right answer.
+    await card(0).locator('[data-action=builder-remove-row]').first().click();
+    await card(0).locator('[data-block-field=explanation]').fill('Because it is written down.');
+    await card(1).locator('[data-action=builder-add-row]').click();
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'fill in or remove the empty options' }).waitFor();
+    await card(1).locator('[data-block-opt="3"]').fill('Open the doors');
+    await card(1).locator('[data-action=builder-multi-correct]').nth(3).check();
+    await card(4).locator('[data-block-field=answersText]').fill('Fire exit\nExit');
+    await shot(page, 'exercise-builder');
+
+    // The builder's preview can be played, and saves nothing.
+    await page.locator('[data-action=toggle-builder-preview]').first().click();
+    const live = (at, selector) => at.locator(`.player-slide:not([inert]) ${selector}`);
+    await live(page, '.quiz-choice').first().click();
+    await live(page, '.answer-feedback.correct').getByText('Because it is written down.').waitFor();
+    await page.click('[data-action=player-next]');
+    await live(page, '.exercise-check').click();
+    await live(page, '.exercise-hint.is-error').waitFor();
+    await page.locator('[data-action=toggle-builder-preview]').first().click();
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'published' }).waitFor();
+
+    const org = db.doc(`organizations/${orgId}`);
+    const training = (await org.collection('trainings').get()).docs[0];
+    const [quiz, multi, match, order, typed] = training.data().blocks;
+    const key = (await training.ref.collection('grading').doc('current').get()).data().answers;
+    assert.deepEqual(key, { [quiz.id]: 0, [multi.id]: [0, 2, 3], [match.id]: [0, 1, 2], [order.id]: [0, 1, 2], [typed.id]: 'fire exit' });
+
+    const worker = person('solver');
+    const { uid: workerId } = await adminAuth.createUser({ email: worker.email, password: PASSWORD, emailVerified: true });
+    const at = { createdAt: new Date(), updatedAt: new Date() };
+    await Promise.all([
+      org.collection('members').doc(workerId).set({ ...at, uid: workerId, email: worker.email, displayName: 'Bo Ray', role: 'employee', employeeId: 'emp_s', status: 'active', createdBy: uid }),
+      org.collection('employees').doc('emp_s').set({ ...at, id: 'emp_s', name: 'Bo Ray', title: 'Associate', department: 'General', team: 'Core Team', email: worker.email, roleLevel: 'Employee', status: 'Active', joined: '2026-01-01' }),
+      training.ref.update({ assignedTo: ['emp_s'] }),
+      // An answer to a step that no longer exists must not block completion.
+      org.collection('trainingProgress').doc('emp_s').collection('modules').doc(training.id).set({ completed: false, score: null, completedAt: null, checkedBlocks: { gone_0: true }, quizDraft: { gone: 1 }, startedAt: '2026-01-02' }),
+      db.doc(`users/${workerId}`).set({ ...at, email: worker.email, username: worker.username, displayName: 'Bo Ray', memberships: [] })
+    ]);
+    const phone = await openPage({ width: 360, height: 740 });
+    await signIn(phone, worker.email);
+    await phone.waitForSelector('.app-shell');
+    await phone.evaluate(id => { location.hash = `#/training?view=player&id=${id}`; }, training.id);
+    const next = () => phone.click('[data-action=player-next]');
+    const tap = (does, index) => live(phone, `[data-does=${does}][data-index="${index}"]`).click();
+    const check = () => live(phone, '.exercise-check').click();
+    const right = () => live(phone, '.answer-feedback.correct').waitFor();
+    const wrong = () => live(phone, '.answer-feedback.wrong').waitFor();
+
+    await live(phone, '.quiz-choice').first().click();
+    await right();
+    await next();
+    await tap('toggle', 0);
+    await check();
+    await wrong();
+    await tap('toggle', 3);
+    await tap('toggle', 2);
+    await shot(phone, 'exercise-multi');
+    await check();
+    await right();
+    await next();
+    for (const i of [0, 1, 2]) { await tap('left', i); await tap('right', i); }
+    await shot(phone, 'exercise-match');
+    await check();
+    await right();
+    await next();
+    for (const i of [2, 1, 0]) await tap('place', i);
+    await check();
+    await wrong();
+    await shot(phone, 'exercise-order-wrong');
+    for (const i of [2, 1, 0]) await tap('unplace', i);
+    for (const i of [0, 1, 2]) await tap('place', i);
+    await check();
+    await right();
+    await next();
+    const answer = live(phone, '.exercise-input');
+    for (const guess of ['door', 'window']) {
+      await answer.fill('');
+      await answer.pressSequentially(guess);
+      await answer.press('Enter');
+      await wrong();
+    }
+    await live(phone, '[data-does=show]').click();
+    await shot(phone, 'exercise-typed');
+    await noSidewaysScroll(phone, 'exercises');
+    await next();
+    await live(phone, '[data-action=player-goto]').click();
+    await answer.fill('');
+    await answer.pressSequentially('EXIT!');
+    assert.equal(await answer.inputValue(), 'EXIT!', 'typing is not interrupted');
+    await answer.press('Enter');
+    await right();
+    await next();
+    await live(phone, '[data-action=complete-training]').click();
+    await phone.locator('.toast', { hasText: 'saved' }).waitFor();
+    const record = (await org.collection('trainingProgress').doc('emp_s').collection('modules').doc(training.id).get()).data();
+    assert.equal(record.completed, true);
+    assert.deepEqual(record.quizDraft, key);
+    assert.deepEqual(phone.crashes, []);
+    return page;
+  },
+
+  async 'paths: a wrong answer leads through an explanation, a choice skips ahead'() {
+    const page = await openPage();
+    const uid = await signUp(page, person('paths'), 'organization');
+    const { orgId } = (await read(`users/${uid}`)).memberships[0];
+    await page.evaluate(() => { location.hash = '#/training'; });
+    await page.locator('main [data-action=new-training-blank]').first().click();
+    while (await page.locator('[data-action=builder-del-block]').count()) await page.locator('[data-action=builder-del-block]').first().click();
+    const titles = ['Start', 'Question', 'Why', 'Pick', 'Extra', 'Sign'];
+    for (const type of ['text', 'typed', 'checklist', 'choice', 'text', 'ack']) await page.click(`[data-action=builder-add-block][data-type=${type}]`);
+    for (const [i, title] of titles.entries()) await page.locator('.builder-block [data-block-field=title]').nth(i).fill(title);
+    const go = async (n, key, target) => {
+      await page.locator('.builder-block').nth(n).locator(`[data-path-key="${key}"]`).evaluate((el, label) => {
+        el.value = [...el.options].find(option => option.textContent.trim() === label).value;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, target);
+    };
+    await page.locator('option', { hasText: '→ 6. Sign' }).first().waitFor({ state: 'attached' });
+    // Going round forever cannot be published.
+    await go(0, 'next', '→ 6. Sign');
+    await go(5, 'next', '→ 1. Start');
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'circles' }).waitFor();
+    await page.locator('.path-lost').waitFor();
+    await go(0, 'next', 'Continue in order');
+    await go(5, 'next', 'Continue in order');
+    await go(1, 'right', '→ 4. Pick');
+    await page.locator('.builder-block').nth(4).locator('[data-place-block]').evaluate(el => {
+      el.value = [...el.options].find(option => option.textContent.includes('Learn the basics')).value;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.locator('.if-option').first().locator('.builder-block').waitFor();
+    await shot(page, 'paths-builder');
+    assert.match(await page.locator('.path-map').innerText(), /If[^]*Right answer[^]*Otherwise[^]*Why[^]*Pick/);
+
+    // Copying as a template keeps the jumps.
+    await page.locator('[data-action=save-builder-as-template]').first().click();
+    await page.locator('.toast', { hasText: 'template' }).waitFor();
+    const org = db.doc(`organizations/${orgId}`);
+    const copy = (await org.collection('templates').get()).docs[0].data().blocks;
+    assert.equal(copy[1].branches.right, copy[3].id);
+    assert.deepEqual(copy[4].within, { choice: copy[3].id, option: 0 });
+
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'published' }).waitFor();
+    const training = (await org.collection('trainings').get()).docs[0];
+    const [, question, why, pick, , sign] = training.data().blocks;
+
+    const phone = await employeePhone(org, uid, training, 'walker');
+    const on = title => phone.locator('.player-slide:not([inert]) h3', { hasText: title }).waitFor();
+    const live = selector => phone.locator(`.player-slide:not([inert]) ${selector}`);
+    const next = () => phone.click('[data-action=player-next]');
+    await on('Start');
+    await next();
+    await on('Question');
+    await next();
+    await phone.locator('.toast', { hasText: 'Answer this step first' }).waitFor();
+    await live('.exercise-input').fill('wrong');
+    await next(); // the first press checks the answer
+    await live('.answer-feedback.wrong').waitFor();
+    await shot(phone, 'paths-wrong');
+    await next();
+    await on('Why');
+    await next();
+    await on('Pick');
+    await live('.quiz-choice').nth(1).click(); // an option without steps goes straight on
+    await on('Sign');
+    await live('[data-action=player-toggle-check]').check();
+    await next();
+    await live('[data-action=player-goto]').click();
+    await on('Why');
+    for (const box of await live('[data-action=player-toggle-check]').all()) await box.check();
+    await next();
+    await next();
+    await next();
+    await live('[data-action=complete-training]').click();
+    await phone.locator('.toast', { hasText: 'saved' }).waitFor();
+    const record = (await org.collection('trainingProgress').doc('emp_walker').collection('modules').doc(training.id).get()).data();
+    assert.deepEqual(Object.assign({}, ...record.parts.map(part => part.answers)), { [question.id]: -1, [pick.id]: 1 });
+    assert.deepEqual(record.parts.flatMap(part => Object.keys(part.checks)).sort(), [...why.items.map((_, i) => `${why.id}_${i}`), `ack_${sign.id}`].sort());
+    assert.deepEqual(phone.crashes, []);
+    return page;
+  },
+
+  async 'if: an option opens its own steps, then people go back or continue'() {
+    const page = await openPage();
+    const uid = await signUp(page, person('ifs'), 'organization');
+    const { orgId } = (await read(`users/${uid}`)).memberships[0];
+    await page.evaluate(() => { location.hash = '#/training'; });
+    await page.locator('main [data-action=new-training-blank]').first().click();
+    while (await page.locator('[data-action=builder-del-block]').count()) await page.locator('[data-action=builder-del-block]').first().click();
+    await page.locator('[data-builder-meta=title]').fill('Documents');
+    for (const type of ['choice', 'ack']) await page.click(`[data-action=builder-add-block][data-type=${type}]`);
+    const names = ['Logistics', 'Legal', 'Operational', 'Management', 'HR'];
+    for (let i = 2; i < names.length; i += 1) await page.locator('[data-action=builder-add-row]').click();
+    const option = n => page.locator('.if-option').nth(n);
+    for (const [i, name] of names.entries()) await option(i).locator(`[data-block-opt="${i}"]`).first().fill(name);
+    await page.locator('.type-if > .field-block [data-block-field=title]').fill('The document topic');
+    await page.locator('.type-ack [data-block-field=title]').fill('End');
+    const add = async (n, type, title) => {
+      const count = await option(n).locator('.builder-block').count();
+      await option(n).locator('select.if-add').evaluate((el, value) => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); }, type);
+      await option(n).locator('.builder-block').nth(count).locator('[data-block-field=title]').fill(title);
+    };
+    await add(0, 'text', 'How to handle Logistics documents');
+    await add(0, 'checklist', 'Your tasks');
+    for (const n of [1, 2, 3, 4]) await add(n, 'text', `About ${names[n]}`);
+    await option(0).locator('.builder-block').nth(1).locator('textarea').fill('Task 1\nTask 2');
+    await page.locator('[data-continues]', { hasText: 'End' }).waitFor();
+    await shot(page, 'if-builder');
+    // Removing an option asks first, because it has steps.
+    page.once('dialog', dialog => dialog.accept());
+    await option(3).locator('[data-action=builder-remove-row]').first().click();
+    await page.waitForFunction(() => document.querySelectorAll('.if-option').length === 4);
+    assert.equal(await option(3).locator('.builder-block [data-block-field=title]').inputValue(), 'About HR');
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'published' }).waitFor();
+    const org = db.doc(`organizations/${orgId}`);
+    const training = (await org.collection('trainings').get()).docs[0];
+    const { blocks } = training.data();
+    const tasks = blocks.find(blk => blk.title === 'Your tasks');
+
+    const phone = await employeePhone(org, uid, training, 'reader');
+    const live = selector => phone.locator(`.player-slide:not([inert]) ${selector}`);
+    const on = title => live('h3').filter({ hasText: title }).waitFor();
+    const choose = name => live('.if-choice').filter({ hasText: name }).click();
+    const next = () => phone.click('[data-action=player-next]');
+    const hub = name => phone.locator('.crossroads h3', { hasText: name }).waitFor();
+    await on('The document topic');
+    await next();
+    await phone.locator('.toast', { hasText: 'Press one of the options' }).waitFor();
+    await choose('Logistics');
+    await on('How to handle Logistics documents');
+    await next();
+    await on('Your tasks');
+    for (const box of await live('[data-action=player-toggle-check]').all()) await box.check();
+    await next();
+    await hub('You finished “Logistics”');
+    await shot(phone, 'if-crossroads');
+    await noSidewaysScroll(phone, 'if');
+    await phone.click('[data-action=player-prev]');
+    await on('Your tasks');
+    await next();
+    await phone.click('[data-action=player-back-to-choice]');
+    await on('The document topic');
+    await live('.if-choice.is-seen').filter({ hasText: 'Logistics' }).waitFor();
+    await shot(phone, 'if-choice-again');
+    await choose('HR');
+    await on('About HR');
+    await next();
+    await hub('You finished “HR”');
+    await phone.click('[data-action=player-back-to-choice]');
+    // Enough seen: Next goes on, it does not lead into an option again.
+    await next();
+    await on('End');
+    await live('[data-action=player-toggle-check]').check();
+    await next();
+    await live('[data-action=complete-training]').click();
+    await phone.locator('.toast', { hasText: 'saved' }).waitFor();
+    const saved = org.collection('trainingProgress').doc('emp_reader').collection('modules').doc(training.id);
+    const record = (await saved.get()).data();
+    assert.equal(record.completed, true);
+    assert.deepEqual(Object.assign({}, ...record.parts.map(part => part.answers)), { [blocks[0].id]: 3 });
+    assert.ok(!JSON.stringify(record.parts).includes(tasks.id), 'only the last option counts');
+    // A completed training can be looked through again without changing it.
+    await phone.evaluate(id => { location.hash = `#/training?view=player&id=${id}`; }, training.id);
+    await on('The document topic');
+    await choose('Legal');
+    await on('About Legal');
+    await next();
+    await hub('Legal');
+    assert.deepEqual((await saved.get()).data().parts, record.parts);
+    assert.deepEqual(phone.crashes, []);
+    return page;
+  },
+
+  async 'Greek: chosen at sign-in, kept after a reload, data stays in English'() {
+    const page = await openPage({ width: 360, height: 740 });
+    assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+    await page.selectOption('#auth-language', 'el');
+    await page.getByText('Σύνδεση στο Worksemble').waitFor();
+    await shot(page, 'greek-sign-in');
+    await page.click('[data-action=auth-goto-signup]');
+    await page.click('.auth-submit');
+    /** Everything on screen that is still in English, apart from names and what the workspace itself contains. */
+    const english = () => page.evaluate(() => {
+      const names = /Worksemble|Firebase( Authentication)?|Cloud Firestore|Google|browser|Email|email|English|PDF|CSV|HR|KPI|GDPR|JPG|PNG|WebP|Ann|Lee|Kafe|General|Core Team|Europe\/Athens|Northline Group|[\w.]*@[\w.]+|\b\w{20}\b|alex\.pappas|WS|XP|Ctrl K|Barista|Chrome|Edge|Photoshop|front-end|back-end|full stack|Microsoft Office/g;
+      const seen = [];
+      for (const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walker.nextNode();) {
+        const { parentElement, textContent } = walker.currentNode;
+        if (!parentElement.closest('script, style, code, option, .mono') && parentElement.getClientRects().length && /[A-Za-z]{3}/.test(textContent.replace(names, ''))) seen.push(textContent.trim());
+      }
+      return seen.concat([...document.querySelectorAll('[placeholder], [title], [aria-label]')]
+        .flatMap(el => [el.placeholder, el.title, el.getAttribute('aria-label')]).filter(text => text && /[A-Za-z]{3}/.test(text.replace(names, ''))));
+    });
+    assert.deepEqual(await english(), [], 'sign-up form');
+    await page.reload();
+    const me = person('Greek.Owner');
+    const uid = await signUp(page, me, 'organization', 'Kafe');
+    await page.reload();
+    await page.waitForSelector('.app-shell');
+    const { orgId } = (await read(`users/${uid}`)).memberships[0];
+    for (const route of ['admin_home', 'training', 'growth', 'templates', 'personnel', 'chatroom', 'space', 'calendar', 'events', 'workload', 'metrics', 'reporting', 'notifications', 'profile', 'settings']) {
+      await page.evaluate(to => { location.hash = `#/${to}`; }, route);
+      await page.waitForTimeout(150);
+      assert.deepEqual(await english(), [], route);
+      await noSidewaysScroll(page, route);
+      assert.ok(await page.evaluate(() => {
+        const right = document.querySelector('.topbar-right').getBoundingClientRect();
+        return right.right <= innerWidth && right.left >= document.querySelector('.live-pill').getBoundingClientRect().right;
+      }), `${route}: the top bar fits`);
+      await shot(page, `greek-${route}`);
+    }
+    await page.evaluate(() => { location.hash = '#/workload'; });
+    await page.locator('[data-action=open-create-task]').first().click();
+    await page.fill('.modal [name=title]', 'Barista');
+    await page.locator('.modal [type=submit]').click();
+    await page.waitForSelector('.toast');
+    const [task] = (await db.collection(`organizations/${orgId}/tasks`).get()).docs.map(doc => doc.data());
+    assert.equal(task.title, 'Barista');
+    assert.ok(['high', 'medium', 'normal'].includes(task.priority), task.priority);
+    assert.match(task.status, /^[\x20-\x7e]+$/);
+    const notices = (await db.collection(`organizations/${orgId}/notifications`).get()).docs.map(doc => doc.data());
+    assert.deepEqual(notices.filter(n => /[α-ω]/i.test(`${n.title}${n.detail}${n.category}`)), [], 'notices are stored in English');
+    await page.evaluate(() => { location.hash = '#/settings'; });
+    await page.selectOption('#settings-language', 'en');
+    await page.getByText('Display language').waitFor();
+    return page;
+  },
+
+  async 'look: an author chooses how a training looks, an employee collects points'() {
+    const page = await openPage();
+    const uid = await signUp(page, person('look'), 'organization');
+    const { orgId } = (await read(`users/${uid}`)).memberships[0];
+    const org = db.doc(`organizations/${orgId}`);
+    await page.evaluate(() => { location.hash = '#/training'; });
+    await page.locator('main [data-action=new-training-blank]').first().click();
+    const pick = (key, value) => page.click(`[data-look=${key}][data-value=${value}]`);
+    await pick('color', 'purple');
+    await pick('icon', 'shield');
+    await pick('motion', 'zoom');
+    assert.equal(await page.locator('[data-look][aria-pressed=true]').count(), 3);
+    await page.locator('.look-editor').scrollIntoViewIfNeeded();
+    await shot(page, 'look-editor');
+    await page.click('[data-action=save-builder-as-template]');
+    await page.locator('.toast', { hasText: 'template' }).waitFor();
+    assert.equal((await org.collection('templates').get()).docs.find(doc => doc.data().look?.color === 'purple')?.data().look.icon, 'shield', 'templates keep the look');
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'published' }).waitFor();
+    const training = (await org.collection('trainings').get()).docs[0];
+    assert.deepEqual(training.data().look, { color: 'purple', icon: 'shield', motion: 'zoom', celebrate: true, points: true });
+    await shot(page, 'look-library');
+    const { look: _look, ...older } = training.data();
+    await org.collection('trainings').doc('older').set({ ...older, title: 'Saved before looks', assignedTo: ['emp_star'] });
+
+    const phone = await employeePhone(org, uid, training, 'star');
+    const live = selector => phone.locator(`.player-slide:not([inert]) ${selector}`);
+    const points = async expected => assert.equal((await phone.locator('[data-points]').innerText()).trim(), expected);
+    const moving = selector => phone.evaluate(sel => document.querySelector(sel).getAnimations().length > 0, selector);
+    await phone.waitForSelector('.player-shell.look-purple');
+    await points('0 points');
+    await phone.click('[data-action=player-next]');
+    assert.ok(await moving('.player-slide:not([inert]) .player-block-card'), 'the next step moves in');
+    const boxes = live('[data-action=player-toggle-check]');
+    for (let i = 0; i < await boxes.count(); i += 1) await boxes.nth(i).check();
+    await points('5 points');
+    await phone.click('[data-action=player-next]');
+    const { correctIndex } = training.data().blocks.find(blk => blk.type === 'quiz');
+    await live('.quiz-choice').nth(correctIndex ? 0 : 1).click();
+    await points('5 points');
+    await live('.quiz-choice').nth(correctIndex).click();
+    await points('15 points');
+    await phone.waitForSelector('#effects .confetti', { state: 'attached' });
+    await shot(phone, 'look-right');
+    await noSidewaysScroll(phone, 'the player');
+    await phone.click('[data-action=player-next]');
+    await live('[data-action=complete-training]').click();
+    await phone.waitForSelector('.modal.finished');
+    assert.match(await phone.locator('.finished-facts').innerText(), /15[\s\S]*1 of 1/);
+    await shot(phone, 'look-finished');
+    await phone.click('.finished [data-action=start-training]');
+    await phone.locator('.player-shell', { hasText: '0 points' }).waitFor();
+    assert.equal(await phone.locator('.modal.finished, .player-shell.look-purple').count(), 0, 'the next training opens with the standard look');
+    await phone.waitForFunction(() => !document.querySelector('#effects').childElementCount);
+    await phone.emulateMedia({ reducedMotion: 'reduce' });
+    await phone.click('[data-action=player-next]');
+    assert.equal(await moving('.player-slide:not([inert]) .player-block-card'), false, 'no movement when the device asks for none');
+    assert.deepEqual(phone.crashes, []);
+    await phone.context().close();
+    return page;
+  },
+
+  async 'joining: a personal invitation turns a team member into a real user, once'() {
+    const { page, uid: ownerUid, orgId, org } = await ownerWithTeam('hire', 'Taverna');
+    await addPerson(page, 'Bo Ray', 'someone.else@example.test');
+    const employee = (await org.collection('employees').where('name', '==', 'Bo Ray').get()).docs[0];
+    const at = { createdAt: new Date(), updatedAt: new Date() };
+    await Promise.all([ // work given to the team member before they have an account
+      org.collection('projects').doc('p1').set({ ...at, name: 'Summer menu', description: '', status: 'active', memberEmployeeIds: [employee.id], memberRoles: { [employee.id]: 'Editor' }, createdBy: ownerUid }),
+      org.collection('tasks').doc('t1').set({ ...at, title: 'Print the menus', description: '', assigneeId: employee.id, team: 'General', priority: 'high', status: 'todo', deadline: '2027-01-05' })
+    ]);
+    const code = await newCode(page);
+    assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    await shot(page, 'join-invitation');
+
+    const phone = await openPage({ width: 375, height: 760 }, `${live.url}#/join?code=${code}`);
+    await phone.getByText('You have an invitation').waitFor();
+    const bo = person('bo');
+    await fillAccount(phone, bo);
+    await phone.waitForSelector('[data-type=join][aria-pressed=true]');
+    await noSidewaysScroll(phone, 'choosing how to start');
+    await shot(phone, 'join-type');
+    await phone.click('.auth-submit');
+    assert.equal(await phone.inputValue('#signup-code'), code, 'the link fills in the code');
+    await phone.click('.auth-submit');
+    await phone.waitForSelector('[data-invite]');
+    assert.match(await phone.locator('[data-invite]').innerText(), /Taverna[\s\S]*Bo Ray/);
+    await shot(phone, 'join-confirm');
+    await phone.click('.auth-submit');
+    await phone.waitForSelector('.app-shell');
+    await noSidewaysScroll(phone, 'the first screen');
+    await shot(phone, 'join-first-screen');
+
+    const { uid } = await adminAuth.getUserByEmail(bo.email);
+    const profile = await read(`users/${uid}`);
+    assert.deepEqual(profile.memberships.map(m => m.orgId), [orgId], 'no extra workspace was made');
+    const member = await read(`organizations/${orgId}/members/${uid}`);
+    assert.deepEqual([member.role, member.employeeId], ['employee', employee.id]);
+    const linked = (await employee.ref.get()).data();
+    assert.deepEqual([linked.authUid, linked.email, linked.name], [uid, bo.email, 'Bo Ray']);
+    assert.equal((await org.collection('invites').get()).size, 0, 'the code is gone');
+    await phone.evaluate(() => { location.hash = '#/profile'; });
+    await phone.waitForSelector('#profile-work-records');
+    assert.match(await phone.locator('#profile-work-records').innerText(), /Summer menu/);
+    await phone.evaluate(() => { location.hash = '#/workload'; });
+    await phone.getByText('Print the menus').first().waitFor();
+
+    const late = await openPage(undefined, `${live.url}#/join?code=${code}`);
+    await fillAccount(late, person('late'));
+    await late.click('.auth-submit');
+    await late.click('.auth-submit');
+    await late.waitForSelector('.auth-field-error');
+    assert.match(await late.locator('.auth-field-error').innerText(), /does not work/);
+    await assert.rejects(adminAuth.getUserByEmail(person('late').email), 'no account without a working code');
+    await late.context().close();
+
+    // The owner sees the real person, changes what they may do, and can end their access.
+    await closeModal(page);
+    await page.reload();
+    await page.waitForSelector('.app-shell');
+    await page.locator(`[data-action=open-access][data-id="${employee.id}"]`).first().click();
+    await page.waitForSelector('#access-role');
+    await shot(page, 'join-access');
+    await setSelect(page, '#access-role', 'manager');
+    await page.getByText('Permission changed.').waitFor();
+    assert.equal((await read(`organizations/${orgId}/members/${uid}`)).role, 'manager');
+    await page.click('[data-action=remove-access]');
+    await page.getByText('no longer has access').waitFor();
+    assert.equal(await read(`organizations/${orgId}/members/${uid}`), undefined);
+    assert.ok((await employee.ref.get()).exists, 'the record stays');
+    assert.equal((await employee.ref.get()).data().authUid ?? null, null);
+    await phone.reload();
+    await phone.waitForSelector('#auth-onboarding-form');
+    assert.deepEqual(phone.crashes, []);
+    await phone.context().close();
+    return page;
+  },
+
+  async 'joining: a team code only asks, and an owner decides who the person is'() {
+    const { page, orgId, org } = await ownerWithTeam('chief', 'Hotel');
+    await addPerson(page, 'Eva Moss', 'eva.moss@example.test');
+    const employee = (await org.collection('employees').where('name', '==', 'Eva Moss').get()).docs[0];
+    await closeModal(page);
+    await page.locator('[data-action=open-access]', { hasText: 'Team code' }).click();
+    const code = await newCode(page);
+    await closeModal(page);
+
+    const people = [person('eva'), person('zed')];
+    const phones = await Promise.all(people.map(async someone => {
+      const phone = await openPage({ width: 375, height: 760 });
+      await signUpToJoin(phone, someone, code.toLowerCase());
+      await phone.click('.auth-submit');
+      await phone.getByText('Waiting for Hotel').waitFor();
+      return phone;
+    }));
+    await shot(phones[0], 'join-waiting');
+    const [eva, zed] = await Promise.all(people.map(async someone => (await adminAuth.getUserByEmail(someone.email)).uid));
+    assert.equal(await read(`organizations/${orgId}/members/${eva}`), undefined, 'asking gives no access');
+    await phones[0].reload();
+    await phones[0].getByText('Waiting for Hotel').waitFor();
+
+    await page.reload();
+    await page.waitForSelector('.join-requests');
+    assert.ok(await page.evaluate(() => { const wrap = document.querySelector('.table-wrap'); return wrap.scrollWidth <= wrap.clientWidth; }), 'the members table fits');
+    await shot(page, 'join-requests');
+    await page.click(`[data-action=open-join-request][data-id="${eva}"]`);
+    await setSelect(page, '#join-as', employee.id);
+    await shot(page, 'join-review');
+    await page.locator('#join-request-form [type=submit]').click();
+    await page.getByText('has joined the workspace').waitFor();
+    assert.equal((await employee.ref.get()).data().authUid, eva);
+    await page.click(`[data-action=open-join-request][data-id="${zed}"]`);
+    await page.click('[data-action=decline-request]');
+    await page.getByText('The request was declined').waitFor();
+    assert.equal(await page.locator('.join-requests').count(), 0);
+
+    await phones[0].click('[data-action=auth-retry-session]');
+    await phones[0].waitForSelector('.app-shell');
+    assert.equal((await read(`organizations/${orgId}/members/${eva}`)).employeeId, employee.id);
+    await phones[1].click('[data-action=auth-retry-session]');
+    await phones[1].waitForSelector('#auth-onboarding-form');
+    for (const phone of phones) {
+      assert.deepEqual(phone.crashes, []);
+      await phone.context().close();
+    }
+    return page;
+  },
+
+  async 'joining: someone with a workspace joins another one and switches between them'() {
+    const { page: boss, orgId, org } = await ownerWithTeam('host', 'Museum');
+    await boss.locator('[data-action=open-access]', { hasText: 'Team code' }).click();
+    const code = await newCode(boss);
+    await closeModal(boss);
+
+    const page = await openPage({ width: 375, height: 760 });
+    const me = person('guest');
+    const uid = await signUp(page, me, 'individual');
+    const own = (await read(`users/${uid}`)).memberships[0].orgId;
+    const open = async () => {
+      await page.evaluate(() => { location.hash = '#/profile'; });
+      await page.locator('main [data-action=open-workspaces]').first().click();
+      await page.waitForSelector('#join-workspace-form');
+    };
+    await open();
+    await page.fill('#join-code', 'AAAA-AAAA-AAAA');
+    await page.locator('#join-workspace-form [type=submit]').click();
+    await page.waitForSelector('.modal .is-error');
+    await page.fill('#join-code', code);
+    await page.locator('#join-workspace-form [type=submit]').click();
+    await page.getByText('Waiting to be accepted').waitFor();
+    await noSidewaysScroll(page, 'your workspaces');
+    await shot(page, 'join-pending');
+
+    await boss.reload();
+    await boss.click(`[data-action=open-join-request][data-id="${uid}"]`);
+    await boss.fill('#join-title', 'Guide');
+    await boss.locator('#join-request-form [type=submit]').click();
+    await boss.getByText('has joined the workspace').waitFor();
+    const { employeeId } = await read(`organizations/${orgId}/members/${uid}`);
+    assert.equal((await org.collection('employees').doc(employeeId).get()).data().title, 'Guide', 'a new team member was added');
+    await boss.context().close();
+
+    await page.reload();
+    await page.waitForSelector('.app-shell');
+    await open();
+    await shot(page, 'join-switch');
+    await page.click(`[data-action=switch-workspace][data-id="${orgId}"]`);
+    await page.waitForFunction(id => document.querySelector('.workspace-pill')?.textContent.includes(id), 'Museum');
+    await page.reload();
+    await page.waitForSelector('.app-shell');
+    await open();
+    assert.equal(await page.locator('[data-action=switch-workspace][aria-current=true]').getAttribute('data-id'), orgId, 'the choice survives a reload');
+    await page.click(`[data-action=switch-workspace][data-id="${own}"]`);
+    await page.waitForSelector('#join-workspace-form', { state: 'detached' });
+    await page.waitForSelector('.app-shell');
+    await open();
+    assert.equal(await page.locator('[data-action=switch-workspace][aria-current=true]').getAttribute('data-id'), own);
+    assert.equal((await read(`organizations/${own}/members/${uid}`)).role, 'owner', 'their own workspace is untouched');
+    return page;
+  },
+
   async 'missing Firebase settings: explains the problem, demo only on request'() {
     const page = await openPage(undefined, bare.url);
     await page.getByText('Firebase is not connected').waitFor();
@@ -420,9 +1059,12 @@ const scenarios = {
 
 /* -------------------------------- run -------------------------------- */
 
-const outcomes = await Promise.all(Object.entries(scenarios).map(async ([name, scenario]) => {
+const outcomes = [];
+const queue = Object.entries(scenarios).filter(([name]) => name.includes(process.env.E2E_ONLY || ''));
+const runScenario = async ([name, scenario]) => {
   try {
     const page = await scenario();
+    await page.context().close();
     assert.deepEqual(page.crashes, [], 'no uncaught page errors');
     console.log(`  ok    ${name}`);
     return true;
@@ -430,6 +1072,9 @@ const outcomes = await Promise.all(Object.entries(scenarios).map(async ([name, s
     console.log(`  FAIL  ${name}\n        ${String(err.message).split('\n').slice(0, 6).join('\n        ')}\n        ${(String(err.stack).match(/test-auth-e2e\.mjs:\d+/g) || []).slice(0, 2).join(' < ')}`);
     return false;
   }
+};
+await Promise.all(Array.from({ length: 4 }, async () => {
+  while (queue.length) outcomes.push(await runScenario(queue.shift()));
 }));
 await browser.close();
 mediaServer.close();

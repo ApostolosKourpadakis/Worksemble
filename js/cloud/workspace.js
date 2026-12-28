@@ -23,6 +23,9 @@ import { requireFirebase } from './firebase.js';
 import { reserveUsername, commitWithUsername } from './usernames.js';
 import { isValidUsername } from './profile-model.ts';
 import { fetchEmployerData, fetchEmployeeData, saveGrowth } from './data.js';
+import { fetchAccess, findPending, rememberWorkspace, rememberedWorkspace } from './joining.ts';
+import { stageProfile, withMembership } from './registration.js';
+import { tr, locale } from '../i18n/i18n.ts';
 
 export { fetchEmployerData, fetchEmployeeData };
 
@@ -142,16 +145,16 @@ function timestampToDate(value) {
 function relativeTimeLabel(date) {
   if (!date) return '';
   const diff = Date.now() - date.getTime();
-  if (diff <= 0) return 'Just now';
+  if (diff <= 0) return tr('Just now');
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return tr('Just now');
+  if (mins < 60) return tr('{0}m ago', mins);
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24) return tr('{0}h ago', hrs);
   const days = Math.floor(hrs / 24);
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (days === 1) return tr('Yesterday');
+  if (days < 7) return tr('{0}d ago', days);
+  return date.toLocaleDateString(locale(), { month: 'short', day: 'numeric' });
 }
 
 /* ------------------------------------------------------------------ */
@@ -178,7 +181,6 @@ export async function createWorkspaceForUser(user, input) {
   const firstName = clean('firstName');
   const lastName = clean('lastName');
   const fullName = `${firstName} ${lastName}`.trim();
-  const username = clean('username');
   const field = clean('field');
   const roleTitleInput = clean('roleTitle');
 
@@ -262,25 +264,15 @@ export async function createWorkspaceForUser(user, input) {
     });
   }
 
-  const currentKey = (profile && profile.usernameLower) || '';
-  const otherEntries = ((profile && profile.memberships) || []).filter(m => m && m.orgId !== entry.orgId);
-  const data = {
-    ...reserveUsername(batch, username, currentKey),
-    firstName,
-    lastName,
-    displayName: fullName.slice(0, 120),
-    birthDate: clean('birthDate'),
+  await stageProfile(batch, user, profile, input, {
+    accountType,
+    field,
+    teamSize,
+    roleTitle,
     organizationName: entry.orgName,
-    memberships: [...otherEntries, entry].slice(-10),
-    updatedAt: serverTimestamp()
-  };
-  if (profile) {
-    batch.update(profileRef, data);
-  } else {
-    batch.set(profileRef, { ...data, email, accountType, field, teamSize, roleTitle, createdAt: serverTimestamp() });
-  }
-
-  await commitWithUsername(batch, username, currentKey);
+    memberships: withMembership(profile, entry)
+  })();
+  rememberWorkspace(uid, entry.orgId);
   return { orgId: entry.orgId, employeeId: entry.employeeId, accountType, orgName: entry.orgName, reused: Boolean(membership) };
 }
 
@@ -323,17 +315,22 @@ export async function resolveSession(user) {
   const active = memberships.filter(m => m.status === 'active');
   const profileSnap = await getDoc(doc(db, 'users', user.uid));
   const userProfile = profileSnap.exists() ? profileSnap.data() : null;
+  const pending = await findPending(user.uid, userProfile);
   if (!active.length) {
+    if (pending) return { status: 'waiting', memberships, userProfile, pending };
     return { status: memberships.length ? 'disabled' : 'onboarding', memberships, userProfile };
   }
 
-  // Prefer an owner/admin membership when the account belongs to several tenants.
+  // Several workspaces: the one opened last on this device, otherwise the one with the highest role.
   const roleRank = { owner: 0, admin: 1, manager: 2, employee: 3 };
   active.sort((a, b) => (roleRank[a.role] ?? 9) - (roleRank[b.role] ?? 9));
-  const membership = active[0];
+  const last = rememberedWorkspace(user.uid);
+  const membership = active.find(m => m.orgId === last) || active[0];
 
-  const orgSnap = await getDoc(doc(db, 'organizations', membership.orgId));
-  const org = orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null;
+  const orgs = await Promise.all(active.map(m => getDoc(doc(db, 'organizations', m.orgId))
+    .then(snap => (snap.exists() ? { id: snap.id, ...snap.data() } : null))
+    .catch(err => { if (m === membership) throw err; return null; })));
+  const org = orgs[active.indexOf(membership)];
 
   // Every account needs a profile. If it is missing, collect it before opening the workspace.
   if (!userProfile) {
@@ -345,6 +342,8 @@ export async function resolveSession(user) {
     status: 'workspace',
     membership,
     memberships: active,
+    workspaces: active.map((m, i) => ({ orgId: m.orgId, name: (orgs[i] && orgs[i].name) || '', role: m.role })),
+    pending,
     orgId: membership.orgId,
     org,
     userProfile
@@ -568,6 +567,9 @@ function buildCloudState(user, session, data) {
         employeeId: membership.employeeId ?? null,
         status: membership.status
       },
+      workspaces: session.workspaces || [],
+      pending: session.pending || null,
+      access: session.access || { invites: [], requests: [] },
       memberships: (session.memberships || []).map(m => ({
         orgId: m.orgId,
         role: m.role,
@@ -792,6 +794,12 @@ export async function loadWorkspace(user) {
     : await fetchEmployerData(session.orgId, user.uid);
   if (!isEmployee) {
     await reconcileGrowth(session, data);
+  }
+  if (['owner', 'admin'].includes(session.membership.role)) {
+    session.access = await fetchAccess(session.orgId).catch(err => {
+      console.warn('[Worksemble] Invitations could not be read:', err);
+      return null;
+    });
   }
   try {
     await reconcileOwnSkills(user, session, data);

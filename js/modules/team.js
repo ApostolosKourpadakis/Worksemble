@@ -1,4 +1,7 @@
 /* Worksemble Team Organizer Module: Personnel, Chatroom, Space */
+import { tr, trv } from '../i18n/i18n.ts';
+import { accountBadge, accountButton, teamCodeButton } from '../cloud/joining-view.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.Team = (() => {
@@ -39,26 +42,26 @@ window.Worksemble.Team = (() => {
             <div class="row between wrap" style="margin-bottom:10px">
               <div>
                 <h3 style="margin:0">${esc(dept.name)}</h3>
-                <p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">${esc(dept.description || 'No description yet.')}</p>
+                <p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">${esc(dept.description || tr('No description yet.'))}</p>
               </div>
-              <span class="badge blue">${dept.members.length} member${dept.members.length === 1 ? '' : 's'}</span>
+              <span class="badge blue">${dept.members.length === 1 ? tr('{0} member', dept.members.length) : tr('{0} members', dept.members.length)}</span>
             </div>
             <div class="row wrap" style="gap:6px;margin-bottom:12px">
               ${dept.members.slice(0, 6).map(m => `<span class="badge">${esc(m.name)}</span>`).join('')
-                || '<span style="font-size:12.5px;color:var(--muted)">No members yet.</span>'}
+                || `<span style="font-size:12.5px;color:var(--muted)">${tr('No members yet.')}</span>`}
               ${dept.members.length > 6 ? `<span class="badge">+${dept.members.length - 6}</span>` : ''}
             </div>
             ${canManage ? `
               <div class="row wrap">
-                <button type="button" class="btn sm secondary" data-action="manage-department" data-name="${esc(dept.name)}">${icon('personnel', 14)} Manage members</button>
-                ${dept.persisted && dept.members.length === 0 ? `<button type="button" class="btn sm danger" data-action="delete-department" data-id="${dept.id}" data-name="${esc(dept.name)}">${icon('trash', 14)} Delete</button>` : ''}
+                <button type="button" class="btn sm secondary" data-action="manage-department" data-name="${esc(dept.name)}">${icon('personnel', 14)} ${tr('Manage members')}</button>
+                ${dept.persisted && dept.members.length === 0 ? `<button type="button" class="btn sm danger" data-action="delete-department" data-id="${dept.id}" data-name="${esc(dept.name)}">${icon('trash', 14)} ${tr('Delete')}</button>` : ''}
               </div>
             ` : ''}
           </div>
         `).join('') || `
           <div class="card empty-state" style="grid-column:1/-1">
-            <strong>No departments yet</strong>
-            <span>Create your first department to organize members by function.</span>
+            <strong>${tr('No departments yet')}</strong>
+            <span>${tr('Create your first department to organize members by function.')}</span>
           </div>
         `}
       </div>
@@ -78,27 +81,27 @@ window.Worksemble.Team = (() => {
               <div class="row between wrap" style="margin-bottom:10px">
                 <div>
                   <h3 style="margin:0">${esc(group.name)}</h3>
-                  <p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">${esc(group.description || 'No description yet.')}</p>
+                  <p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">${esc(group.description || tr('No description yet.'))}</p>
                 </div>
-                <span class="badge yellow">${members.length} member${members.length === 1 ? '' : 's'}</span>
+                <span class="badge yellow">${members.length === 1 ? tr('{0} member', members.length) : tr('{0} members', members.length)}</span>
               </div>
               <div class="row wrap" style="gap:6px;margin-bottom:12px">
                 ${members.slice(0, 8).map(m => `<span class="badge">${esc(m.name)}</span>`).join('')
-                  || '<span style="font-size:12.5px;color:var(--muted)">No members yet.</span>'}
+                  || `<span style="font-size:12.5px;color:var(--muted)">${tr('No members yet.')}</span>`}
                 ${members.length > 8 ? `<span class="badge">+${members.length - 8}</span>` : ''}
               </div>
               ${canManage ? `
                 <div class="row wrap">
-                  <button type="button" class="btn sm secondary" data-action="manage-group" data-id="${group.id}">${icon('edit', 14)} Manage</button>
-                  <button type="button" class="btn sm danger" data-action="delete-group" data-id="${group.id}" data-name="${esc(group.name)}">${icon('trash', 14)} Delete</button>
+                  <button type="button" class="btn sm secondary" data-action="manage-group" data-id="${group.id}">${icon('edit', 14)} ${tr('Manage')}</button>
+                  <button type="button" class="btn sm danger" data-action="delete-group" data-id="${group.id}" data-name="${esc(group.name)}">${icon('trash', 14)} ${tr('Delete')}</button>
                 </div>
               ` : ''}
             </div>
           `;
         }).join('') || `
           <div class="card empty-state" style="grid-column:1/-1">
-            <strong>No groups yet</strong>
-            <span>Groups bring together members from different departments, levels and regions.</span>
+            <strong>${tr('No groups yet')}</strong>
+            <span>${tr('Groups bring together members from different departments, levels and regions.')}</span>
           </div>
         `}
       </div>
@@ -119,27 +122,27 @@ window.Worksemble.Team = (() => {
               <div class="row between wrap" style="margin-bottom:10px">
                 <div>
                   <h3 style="margin:0">${esc(project.name)}</h3>
-                  <p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">${esc(project.description || 'No description yet.')}</p>
+                  <p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">${esc(project.description || tr('No description yet.'))}</p>
                 </div>
-                <span class="badge ${statusTone[project.status] || 'blue'}">${esc(project.status)}</span>
+                <span class="badge ${statusTone[project.status] || 'blue'}">${esc(trv(project.status))}</span>
               </div>
               <div class="row wrap" style="gap:6px;margin-bottom:12px">
-                ${members.slice(0, 8).map(m => `<span class="badge">${esc(m.emp.name)} · ${esc(m.role)}</span>`).join('')
-                  || '<span style="font-size:12.5px;color:var(--muted)">No members yet.</span>'}
+                ${members.slice(0, 8).map(m => `<span class="badge">${esc(m.emp.name)} · ${esc(trv(m.role))}</span>`).join('')
+                  || `<span style="font-size:12.5px;color:var(--muted)">${tr('No members yet.')}</span>`}
                 ${members.length > 8 ? `<span class="badge">+${members.length - 8}</span>` : ''}
               </div>
               ${canManage ? `
                 <div class="row wrap">
-                  <button type="button" class="btn sm secondary" data-action="manage-project" data-id="${project.id}">${icon('edit', 14)} Manage</button>
-                  <button type="button" class="btn sm danger" data-action="delete-project" data-id="${project.id}" data-name="${esc(project.name)}">${icon('trash', 14)} Delete</button>
+                  <button type="button" class="btn sm secondary" data-action="manage-project" data-id="${project.id}">${icon('edit', 14)} ${tr('Manage')}</button>
+                  <button type="button" class="btn sm danger" data-action="delete-project" data-id="${project.id}" data-name="${esc(project.name)}">${icon('trash', 14)} ${tr('Delete')}</button>
                 </div>
               ` : ''}
             </div>
           `;
         }).join('') || `
           <div class="card empty-state" style="grid-column:1/-1">
-            <strong>No projects yet</strong>
-            <span>Projects are workstreams inside your Team, each with its own members and roles.</span>
+            <strong>${tr('No projects yet')}</strong>
+            <span>${tr('Projects are workstreams inside your Team, each with its own members and roles.')}</span>
           </div>
         `}
       </div>
@@ -163,59 +166,59 @@ window.Worksemble.Team = (() => {
     });
 
     const headerAction = tab === 'departments'
-      ? (canManageDepartments ? `<button type="button" class="btn" data-action="open-create-department">${icon('plus', 15)} New Department</button>` : '')
+      ? (canManageDepartments ? `<button type="button" class="btn" data-action="open-create-department">${icon('plus', 15)} ${tr('New Department')}</button>` : '')
       : tab === 'groups'
-        ? (canManageGroups ? `<button type="button" class="btn" data-action="open-create-group">${icon('plus', 15)} New Group</button>` : '')
+        ? (canManageGroups ? `<button type="button" class="btn" data-action="open-create-group">${icon('plus', 15)} ${tr('New Group')}</button>` : '')
         : tab === 'projects'
-          ? (canManageGroups ? `<button type="button" class="btn" data-action="open-create-project">${icon('plus', 15)} New Project</button>` : '')
-          : (canAddEmployee ? `<button type="button" class="btn" data-action="open-add-person">${icon('plus', 15)} Add Employee</button>` : '');
+          ? (canManageGroups ? `<button type="button" class="btn" data-action="open-create-project">${icon('plus', 15)} ${tr('New Project')}</button>` : '')
+          : (canAddEmployee ? `${teamCodeButton(state)}<button type="button" class="btn" data-action="open-add-person">${icon('plus', 15)} ${tr('Add Employee')}</button>` : '');
 
     return `
       ${pageHeader(
-        'Team Organizer / Members',
-        'Members Directory & Organization',
+        tr('Team Organizer / Members'),
+        tr('Members Directory & Organization'),
         isEmployee
-          ? 'Browse teammates across departments, teams, and locations.'
-          : 'Manage members, departments, roles, and consolidated cross-module profiles.',
+          ? tr('Browse teammates across departments, teams, and locations.')
+          : tr('Manage members, departments, roles, and consolidated cross-module profiles.'),
         headerAction
       )}
 
       <div class="tabs" style="margin-bottom:16px">
-        <button type="button" class="tab-btn ${tab === 'members' ? 'active' : ''}" data-action="select-members-tab" data-tab="members">${icon('personnel', 14)} Members</button>
-        <button type="button" class="tab-btn ${tab === 'departments' ? 'active' : ''}" data-action="select-members-tab" data-tab="departments">${icon('space', 14)} Departments</button>
-        <button type="button" class="tab-btn ${tab === 'groups' ? 'active' : ''}" data-action="select-members-tab" data-tab="groups">${icon('personnel', 14)} Groups</button>
-        <button type="button" class="tab-btn ${tab === 'projects' ? 'active' : ''}" data-action="select-members-tab" data-tab="projects">${icon('reporting', 14)} Projects</button>
+        <button type="button" class="tab-btn ${tab === 'members' ? 'active' : ''}" data-action="select-members-tab" data-tab="members">${icon('personnel', 14)} ${tr('Members')}</button>
+        <button type="button" class="tab-btn ${tab === 'departments' ? 'active' : ''}" data-action="select-members-tab" data-tab="departments">${icon('space', 14)} ${tr('Departments')}</button>
+        <button type="button" class="tab-btn ${tab === 'groups' ? 'active' : ''}" data-action="select-members-tab" data-tab="groups">${icon('personnel', 14)} ${tr('Groups')}</button>
+        <button type="button" class="tab-btn ${tab === 'projects' ? 'active' : ''}" data-action="select-members-tab" data-tab="projects">${icon('reporting', 14)} ${tr('Projects')}</button>
       </div>
 
       ${tab === 'members' ? `
       <div class="grid-4" style="margin-bottom:16px">
-        ${kpiCard('Total Members', state.employees.length, 'Across all departments', 'personnel', 'blue')}
-        ${kpiCard('Departments', state.organization.departments.length, 'Active org units', 'space', 'yellow')}
-        ${kpiCard('Team Leads', state.employees.filter(e => e.roleLevel === 'Team Lead').length, 'Unit coordinators', 'award', 'blue')}
-        ${kpiCard('In Onboarding', state.employees.filter(e => e.status === 'Onboarding').length, 'Active first-month hires', 'training', 'red')}
+        ${kpiCard(tr('Total Members'), state.employees.length, tr('Across all departments'), 'personnel', 'blue')}
+        ${kpiCard(tr('Departments'), state.organization.departments.length, tr('Active org units'), 'space', 'yellow')}
+        ${kpiCard(tr('Team Leads'), state.employees.filter(e => e.roleLevel === 'Team Lead').length, tr('Unit coordinators'), 'award', 'blue')}
+        ${kpiCard(tr('In Onboarding'), state.employees.filter(e => e.status === 'Onboarding').length, tr('Active first-month hires'), 'training', 'red')}
       </div>
 
       <div class="card">
         <div class="row between wrap" style="margin-bottom:16px">
           <div class="filter-pills">
-            <button type="button" class="pill-btn ${deptFilter === 'All' ? 'active' : ''}" data-action="filter-personnel-dept" data-dept="All">All</button>
+            <button type="button" class="pill-btn ${deptFilter === 'All' ? 'active' : ''}" data-action="filter-personnel-dept" data-dept="All">${tr('All')}</button>
             ${state.organization.departments.map(d => `
               <button type="button" class="pill-btn ${deptFilter === d ? 'active' : ''}" data-action="filter-personnel-dept" data-dept="${esc(d)}">${esc(d)}</button>
             `).join('')}
           </div>
-          <input id="personnel-search" class="field" style="max-width:260px" value="${esc(state.ui.personnelQuery || '')}" placeholder="Search name, role, or team..." aria-label="Search personnel">
+          <input id="personnel-search" class="field" style="max-width:260px" value="${esc(state.ui.personnelQuery || '')}" placeholder="${tr('Search name, role, or team...')}" aria-label="${tr('Search personnel')}">
         </div>
 
         <div class="table-wrap">
           <table class="table">
             <thead>
               <tr>
-                <th>Employee</th>
-                <th>Position</th>
-                <th>Department & Team</th>
-                <th>Location</th>
-                ${!isEmployee ? '<th>Training Progress</th>' : ''}
-                <th>Permission</th>
+                <th>${tr('Employee')}</th>
+                <th>${tr('Position')}</th>
+                <th>${tr('Department & Team')}</th>
+                <th>${tr('Location')}</th>
+                ${!isEmployee ? `<th>${tr('Training Progress')}</th>` : ''}
+                <th>${tr('Permission')}</th>
                 <th></th>
               </tr>
             </thead>
@@ -232,11 +235,12 @@ window.Worksemble.Team = (() => {
                         <div class="row-meta">
                           <strong>${esc(emp.name)}</strong>
                           <small>${esc(emp.email)}</small>
+                          ${isEmployee ? '' : `<div class="row wrap" style="gap:6px;margin-top:5px">${accountBadge(state, emp.id)}${accountButton(state, emp.id)}</div>`}
                           ${empSkills.length ? `<div class="row wrap" style="gap:4px;margin-top:5px">${empSkills.slice(0, 3).map(sk => `<span class="badge blue">${esc(sk.name)}</span>`).join('')}${empSkills.length > 3 ? `<span class="badge">+${empSkills.length - 3}</span>` : ''}</div>` : ''}
                         </div>
                       </div>
                     </td>
-                    <td>${esc(emp.title)}</td>
+                    <td>${esc(trv(emp.title))}</td>
                     <td>
                       <div>${esc(emp.department)}</div>
                       <small style="color:var(--muted)">${esc(emp.team)}</small>
@@ -252,16 +256,18 @@ window.Worksemble.Team = (() => {
                     ` : ''}
                     <td>
                       <div class="row wrap" style="gap:4px">
-                        <span class="badge ${emp.roleLevel === 'Team Lead' ? 'yellow' : 'blue'}">${esc(emp.roleLevel)}</span>
-                        <span class="badge success" title="${lvl.points} points · ${lvl.trainingsCompleted} trainings · ${lvl.tasksCompleted} tasks · ${lvl.skillsAcquired} skills · ${lvl.goalsCompleted} goals · ${lvl.certifications} certifications">Lv ${lvl.level}</span>
+                        <span class="badge ${emp.roleLevel === 'Team Lead' ? 'yellow' : 'blue'}">${esc(trv(emp.roleLevel))}</span>
+                        <span class="badge success" title="${tr('{0} points · {1} trainings · {2} tasks · {3} skills · {4} goals · {5} certifications', lvl.points, lvl.trainingsCompleted, lvl.tasksCompleted, lvl.skillsAcquired, lvl.goalsCompleted, lvl.certifications)}">${tr('Lv {0}', lvl.level)}</span>
                       </div>
                     </td>
                     <td style="text-align:right">
-                      <button type="button" class="btn sm secondary" data-action="open-person-profile" data-id="${emp.id}">Profile</button>
+                      <div class="row" style="justify-content:flex-end;gap:6px">
+                        <button type="button" class="btn sm secondary" data-action="open-person-profile" data-id="${emp.id}">${tr('Profile')}</button>
+                      </div>
                     </td>
                   </tr>
                 `;
-              }).join('') || `<tr><td colspan="7"><div class="empty-state"><strong>No matching members found</strong></div></td></tr>`}
+              }).join('') || `<tr><td colspan="7"><div class="empty-state"><strong>${tr('No matching members found')}</strong></div></td></tr>`}
             </tbody>
           </table>
         </div>
@@ -277,24 +283,24 @@ window.Worksemble.Team = (() => {
     const cloudRole = cloudMembershipRole(state);
     const canCreateConversation = !state.cloudMode || ['owner', 'admin', 'manager'].includes(cloudRole);
     const newConversationBtn = canCreateConversation
-      ? `<button type="button" class="btn" data-action="open-new-channel">${icon('plus', 15)} New Conversation</button>`
+      ? `<button type="button" class="btn" data-action="open-new-channel">${icon('plus', 15)} ${tr('New Conversation')}</button>`
       : '';
 
     if (!state.channels.length) {
       return `
         ${pageHeader(
-          'Team Organizer / Chatroom',
-          'Team Chatroom & Direct Messaging',
-          'Team channels and direct conversations your account has access to.',
+          tr('Team Organizer / Chatroom'),
+          tr('Team Chatroom & Direct Messaging'),
+          tr('Team channels and direct conversations your account has access to.'),
           newConversationBtn
         )}
         <div class="card empty-state">
           ${icon('chatroom', 26)}
-          <strong>No conversations available yet</strong>
+          <strong>${tr('No conversations available yet')}</strong>
           <span>${canCreateConversation
-            ? 'Create a team channel or direct message thread to start collaborating.'
-            : 'A workspace owner, admin, or manager has not added you to a conversation yet.'}</span>
-          ${canCreateConversation ? `<button type="button" class="btn" data-action="open-new-channel">${icon('plus', 15)} New Conversation</button>` : ''}
+            ? tr('Create a team channel or direct message thread to start collaborating.')
+            : tr('A workspace owner, admin, or manager has not added you to a conversation yet.')}</span>
+          ${canCreateConversation ? `<button type="button" class="btn" data-action="open-new-channel">${icon('plus', 15)} ${tr('New Conversation')}</button>` : ''}
         </div>
       `;
     }
@@ -314,19 +320,19 @@ window.Worksemble.Team = (() => {
 
     return `
       ${pageHeader(
-        'Team Organizer / Chatroom',
-        'Team Chatroom & Direct Messaging',
-        'Real-time team channels and direct conversations with file sharing and message history.',
+        tr('Team Organizer / Chatroom'),
+        tr('Team Chatroom & Direct Messaging'),
+        tr('Real-time team channels and direct conversations with file sharing and message history.'),
         newConversationBtn
       )}
 
       <div class="chat-shell">
         <aside class="chat-sidebar">
           <div style="padding:13px 14px;border-bottom:1px solid var(--border);font-weight:750;font-size:13px">
-            Channels & Direct Messages
+            ${tr('Channels & Direct Messages')}
           </div>
           <div class="chat-list">
-            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);padding:8px 10px">Team Channels</div>
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);padding:8px 10px">${tr('Team Channels')}</div>
             ${state.channels.filter(c => c.kind === 'Team Channel').map(ch => `
               <button type="button" class="chat-room-btn ${ch.id === channel.id ? 'active' : ''}" data-action="select-channel" data-id="${ch.id}">
                 <span class="badge blue" style="padding:4px 7px">#</span>
@@ -337,7 +343,7 @@ window.Worksemble.Team = (() => {
               </button>
             `).join('')}
 
-            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);padding:12px 10px 8px">Group Chats</div>
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);padding:12px 10px 8px">${tr('Group Chats')}</div>
             ${state.channels.filter(c => c.kind === 'Group Chat').map(ch => `
               <button type="button" class="chat-room-btn ${ch.id === channel.id ? 'active' : ''}" data-action="select-channel" data-id="${ch.id}">
                 <span class="badge yellow" style="padding:4px 7px">@</span>
@@ -346,9 +352,9 @@ window.Worksemble.Team = (() => {
                   <small style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ch.topic)}</small>
                 </div>
               </button>
-            `).join('') || '<div style="font-size:11.5px;color:var(--muted);padding:2px 10px 6px">No group chats yet.</div>'}
+            `).join('') || `<div style="font-size:11.5px;color:var(--muted);padding:2px 10px 6px">${tr('No group chats yet.')}</div>`}
 
-            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);padding:12px 10px 8px">Direct Messages</div>
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);padding:12px 10px 8px">${tr('Direct Messages')}</div>
             ${state.channels.filter(c => c.kind === 'Direct Message').map(ch => `
               <button type="button" class="chat-room-btn ${ch.id === channel.id ? 'active' : ''}" data-action="select-channel" data-id="${ch.id}">
                 <span class="avatar yellow" style="width:28px;height:28px;font-size:10px">${esc(ch.name.slice(0, 2).toUpperCase())}</span>
@@ -368,7 +374,7 @@ window.Worksemble.Team = (() => {
               <div style="font-size:12px;color:var(--muted)">${esc(channel.topic)}</div>
             </div>
             <div class="row wrap" style="gap:8px">
-              <input class="field" style="max-width:200px;min-height:34px" value="${esc(state.ui.chatSearch || '')}" data-chat-search placeholder="Search messages…" aria-label="Search messages">
+              <input class="field" style="max-width:200px;min-height:34px" value="${esc(state.ui.chatSearch || '')}" data-chat-search placeholder="${tr('Search messages…')}" aria-label="${tr('Search messages')}">
               <span class="badge">${esc(channel.kind)}</span>
             </div>
           </div>
@@ -383,42 +389,42 @@ window.Worksemble.Team = (() => {
                 <div class="chat-bubble ${isMine ? 'mine' : ''}" style="${isPinned ? 'border:1px solid var(--yellow)' : ''}">
                   <div class="meta">
                     <strong>${esc(m.senderName)} (${esc(m.senderRole)})</strong>
-                    <span>${esc(m.time)}${isPinned ? ' · pinned' : ''}</span>
+                    <span>${esc(m.time)}${isPinned ? ` · ${tr('pinned')}` : ''}</span>
                   </div>
                   ${parent ? `<div style="font-size:11.5px;color:var(--muted);border-left:2px solid var(--border);padding-left:7px;margin-bottom:5px">↪ ${esc(parent.senderName)}: ${esc(parent.text.slice(0, 90))}</div>` : ''}
                   <div>${esc(m.text)}</div>
                   ${m.attachment ? `<div class="badge yellow" style="margin-top:7px">${icon('link', 12)} ${esc(m.attachment)}</div>` : ''}
                   <div class="row wrap" style="gap:4px;margin-top:6px">
-                    <button type="button" class="btn ghost sm" data-action="chat-reply" data-id="${m.id}">${icon('chatroom', 11)} Reply</button>
-                    ${canPinMessages ? `<button type="button" class="btn ghost sm" data-action="pin-message" data-id="${m.id}" data-pinned="${isPinned ? '1' : '0'}">${icon('pin', 11)} ${isPinned ? 'Unpin' : 'Pin'}</button>` : ''}
-                    ${mayDelete ? `<button type="button" class="btn ghost sm" data-action="delete-message" data-id="${m.id}" data-channel="${channel.id}">${icon('trash', 11)} Delete</button>` : ''}
+                    <button type="button" class="btn ghost sm" data-action="chat-reply" data-id="${m.id}">${icon('chatroom', 11)} ${tr('Reply')}</button>
+                    ${canPinMessages ? `<button type="button" class="btn ghost sm" data-action="pin-message" data-id="${m.id}" data-pinned="${isPinned ? '1' : '0'}">${icon('pin', 11)} ${isPinned ? tr('Unpin') : tr('Pin')}</button>` : ''}
+                    ${mayDelete ? `<button type="button" class="btn ghost sm" data-action="delete-message" data-id="${m.id}" data-channel="${channel.id}">${icon('trash', 11)} ${tr('Delete')}</button>` : ''}
                   </div>
                 </div>
               `;
-            }).join('') || `<div class="empty-state"><strong>${search ? 'No messages match your search' : 'Start the conversation'}</strong><span>${search ? 'Try a different keyword.' : 'Send the first message in this room.'}</span></div>`}
+            }).join('') || `<div class="empty-state"><strong>${search ? tr('No messages match your search') : tr('Start the conversation')}</strong><span>${search ? tr('Try a different keyword.') : tr('Send the first message in this room.')}</span></div>`}
           </div>
 
           ${state.ui.chatReplyTo ? (() => {
             const target = msgs.find(x => x.id === state.ui.chatReplyTo);
             return `
               <div class="row between wrap" style="padding:8px 16px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)">
-                <span>Replying to <strong>${esc(target ? target.senderName : 'message')}</strong>${target ? `: ${esc(target.text.slice(0, 80))}` : ''}</span>
-                <button type="button" class="btn ghost sm" data-action="chat-cancel-reply">Cancel</button>
+                <span>${tr('Replying to')} <strong>${esc(target ? target.senderName : tr('message'))}</strong>${target ? `: ${esc(target.text.slice(0, 80))}` : ''}</span>
+                <button type="button" class="btn ghost sm" data-action="chat-cancel-reply">${tr('Cancel')}</button>
               </div>
             `;
           })() : ''}
           <form id="chat-send-form" class="chat-compose">
             <input type="hidden" name="channelId" value="${esc(channel.id)}">
-            <button type="button" class="icon-btn" data-action="toggle-chat-attachment" title="${state.cloudMode ? 'Attach a file-name reference (files are not uploaded on the Spark plan)' : 'Attach demo file'}">
+            <button type="button" class="icon-btn" data-action="toggle-chat-attachment" title="${state.cloudMode ? tr('Attach a file-name reference (files are not uploaded on the Spark plan)') : tr('Attach demo file')}">
               ${icon('link', 16)}
             </button>
-            <input class="field" name="text" placeholder="Message ${channel.kind === 'Team Channel' ? '#' + esc(channel.name) : esc(channel.name)}..." required autocomplete="off">
-            <button type="submit" class="btn">${icon('send', 14)} Send</button>
+            <input class="field" name="text" placeholder="${tr('Message {0}...', channel.kind === 'Team Channel' ? '#' + esc(channel.name) : esc(channel.name))}" required autocomplete="off">
+            <button type="submit" class="btn">${icon('send', 14)} ${tr('Send')}</button>
           </form>
           ${state.ui.chatDraftAttachment ? `
             <div style="padding:0 16px 10px;font-size:12px;color:var(--blue)">
-              Attached: <strong>${esc(state.ui.chatDraftAttachment)}</strong>
-              <button type="button" class="btn ghost sm" data-action="clear-chat-attachment">Remove</button>
+              ${tr('Attached:')} <strong>${esc(state.ui.chatDraftAttachment)}</strong>
+              <button type="button" class="btn ghost sm" data-action="clear-chat-attachment">${tr('Remove')}</button>
             </div>
           ` : ''}
         </section>
@@ -434,24 +440,24 @@ window.Worksemble.Team = (() => {
     const cloudRole = cloudMembershipRole(state);
     const canManageSpaces = !isEmployee && (!state.cloudMode || ['owner', 'admin', 'manager'].includes(cloudRole));
     const newSpaceBtn = canManageSpaces
-      ? `<button type="button" class="btn ${state.spaces.length ? 'secondary' : ''}" data-action="open-create-space">${icon('plus', 15)} New Space</button>`
+      ? `<button type="button" class="btn ${state.spaces.length ? 'secondary' : ''}" data-action="open-create-space">${icon('plus', 15)} ${tr('New Space')}</button>`
       : '';
 
     if (!state.spaces.length) {
       return `
         ${pageHeader(
-          'Team Organizer / Space',
-          'Shared Spaces & Knowledge Resources',
-          'Centralized announcements, shared folders, operational documents, and collaborative boards — separate from live chat.',
+          tr('Team Organizer / Space'),
+          tr('Shared Spaces & Knowledge Resources'),
+          tr('Centralized announcements, shared folders, operational documents, and collaborative boards — separate from live chat.'),
           newSpaceBtn
         )}
         <div class="card empty-state">
           ${icon('space', 26)}
-          <strong>No shared spaces yet</strong>
+          <strong>${tr('No shared spaces yet')}</strong>
           <span>${canManageSpaces
-            ? 'Create a Space for company announcements, shared resources, and team board notes.'
-            : 'No Space has been shared with your department or team yet.'}</span>
-          ${canManageSpaces ? `<button type="button" class="btn" data-action="open-create-space">${icon('plus', 15)} New Space</button>` : ''}
+            ? tr('Create a Space for company announcements, shared resources, and team board notes.')
+            : tr('No Space has been shared with your department or team yet.')}</span>
+          ${canManageSpaces ? `<button type="button" class="btn" data-action="open-create-space">${icon('plus', 15)} ${tr('New Space')}</button>` : ''}
         </div>
       `;
     }
@@ -476,14 +482,14 @@ window.Worksemble.Team = (() => {
 
     return `
       ${pageHeader(
-        'Team Organizer / Space',
-        'Shared Spaces & Knowledge Resources',
-        'Centralized announcements, shared folders, operational documents, and collaborative boards — separate from live chat.',
+        tr('Team Organizer / Space'),
+        tr('Shared Spaces & Knowledge Resources'),
+        tr('Centralized announcements, shared folders, operational documents, and collaborative boards — separate from live chat.'),
         !isEmployee
           ? `${newSpaceBtn}
-             <button type="button" class="btn secondary" data-action="open-add-space-doc" data-space="${space.id}" data-folder="${currentFolderId || ''}">${icon('plus', 15)} Add Resource</button>
-             <button type="button" class="btn" data-action="open-add-announcement" data-space="${space.id}">${icon('megaphone', 15)} Post Announcement</button>`
-          : `<button type="button" class="btn" data-action="open-add-space-note" data-space="${space.id}">${icon('plus', 15)} Add Board Note</button>`
+             <button type="button" class="btn secondary" data-action="open-add-space-doc" data-space="${space.id}" data-folder="${currentFolderId || ''}">${icon('plus', 15)} ${tr('Add Resource')}</button>
+             <button type="button" class="btn" data-action="open-add-announcement" data-space="${space.id}">${icon('megaphone', 15)} ${tr('Post Announcement')}</button>`
+          : `<button type="button" class="btn" data-action="open-add-space-note" data-space="${space.id}">${icon('plus', 15)} ${tr('Add Board Note')}</button>`
       )}
 
       <div class="row between wrap" style="margin-bottom:16px">
@@ -494,7 +500,7 @@ window.Worksemble.Team = (() => {
             </button>
           `).join('')}
         </div>
-        <span class="badge blue">${icon('lock', 12)} Access: ${esc(space.access)}</span>
+        <span class="badge blue">${icon('lock', 12)} ${tr('Access: {0}', esc(trv(space.access)))}</span>
       </div>
 
       <div class="callout" style="margin-bottom:16px">
@@ -509,35 +515,35 @@ window.Worksemble.Team = (() => {
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>Company & Space Announcements</h3>
-                <p>Official updates pinned for team alignment</p>
+                <h3>${tr('Company & Space Announcements')}</h3>
+                <p>${tr('Official updates pinned for team alignment')}</p>
               </div>
-              <span class="badge yellow">${announcements.length} updates</span>
+              <span class="badge yellow">${tr('{0} updates', announcements.length)}</span>
             </div>
             ${announcements.map(ann => `
               <div style="padding:14px;border:1px solid var(--border);border-radius:12px;margin-bottom:10px;background:${ann.pinned ? 'var(--yellow-soft)' : 'var(--bg)'}">
                 <div class="row between" style="margin-bottom:6px">
                   <strong style="font-size:14.5px">${esc(ann.title)}</strong>
-                  ${ann.pinned ? '<span class="badge yellow">Pinned</span>' : `<span class="badge">${Store.formatShortDate(ann.date)}</span>`}
+                  ${ann.pinned ? `<span class="badge yellow">${tr('Pinned')}</span>` : `<span class="badge">${Store.formatShortDate(ann.date)}</span>`}
                 </div>
                 <p style="margin:0 0 8px;font-size:13px;color:var(--ink-2)">${esc(ann.body)}</p>
                 ${(ann.attachments || []).length ? `<div class="row wrap" style="gap:5px;margin-bottom:6px">${ann.attachments.map(a => `<span class="badge yellow">${icon('link', 11)} ${esc(a)}</span>`).join('')}</div>` : ''}
                 ${(ann.audienceGroupIds || []).length || (ann.audienceDepartmentIds || []).length ? `<div class="row wrap" style="gap:5px;margin-bottom:6px">${(ann.audienceGroupIds || []).map(gid => {
                   const g = (state.groups || []).find(x => x.id === gid);
-                  return g ? `<span class="badge">${esc(g.name)} group</span>` : '';
-                }).join('')}${(ann.audienceDepartmentIds || []).map(d => `<span class="badge blue">${esc(d)} dept.</span>`).join('')}</div>` : ''}
-                <div style="font-size:11.5px;color:var(--muted)">Posted by ${esc(ann.author)} · ${Store.formatShortDate(ann.date)}</div>
+                  return g ? `<span class="badge">${tr('{0} group', esc(g.name))}</span>` : '';
+                }).join('')}${(ann.audienceDepartmentIds || []).map(d => `<span class="badge blue">${tr('{0} dept.', esc(d))}</span>`).join('')}</div>` : ''}
+                <div style="font-size:11.5px;color:var(--muted)">${tr('Posted by {0} · {1}', esc(ann.author), Store.formatShortDate(ann.date))}</div>
               </div>
-            `).join('') || '<div class="empty-state"><strong>No announcements in this space</strong></div>'}
+            `).join('') || `<div class="empty-state"><strong>${tr('No announcements in this space')}</strong></div>`}
           </div>
 
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>Collaborative Info Board</h3>
-                <p>Shared team notes and operational updates</p>
+                <h3>${tr('Collaborative Info Board')}</h3>
+                <p>${tr('Shared team notes and operational updates')}</p>
               </div>
-              <button type="button" class="btn sm secondary" data-action="open-add-space-note" data-space="${space.id}">${icon('plus', 13)} Add Note</button>
+              <button type="button" class="btn sm secondary" data-action="open-add-space-note" data-space="${space.id}">${icon('plus', 13)} ${tr('Add Note')}</button>
             </div>
             <div class="grid-2">
               ${notes.map(nt => `
@@ -546,7 +552,7 @@ window.Worksemble.Team = (() => {
                   <p style="margin:0 0 8px;font-size:12.5px;color:var(--ink-2)">${esc(nt.body)}</p>
                   <small style="color:var(--muted)">${esc(nt.author)} · ${Store.formatShortDate(nt.date)}</small>
                 </div>
-              `).join('') || '<div class="empty-state"><strong>No board notes yet</strong></div>'}
+              `).join('') || `<div class="empty-state"><strong>${tr('No board notes yet')}</strong></div>`}
             </div>
           </div>
         </div>
@@ -554,14 +560,14 @@ window.Worksemble.Team = (() => {
         <div class="card">
           <div class="card-head">
             <div>
-              <h3>Shared Folders &amp; Documents</h3>
-              <p>Drive-like structure for ${esc(space.name)}</p>
+              <h3>${tr('Shared Folders &amp; Documents')}</h3>
+              <p>${tr('Drive-like structure for {0}', esc(space.name))}</p>
             </div>
-            ${!isEmployee ? `<button type="button" class="btn sm secondary" data-action="open-create-folder" data-space="${space.id}" data-parent="${currentFolderId || ''}">${icon('plus', 13)} New Folder</button>` : ''}
+            ${!isEmployee ? `<button type="button" class="btn sm secondary" data-action="open-create-folder" data-space="${space.id}" data-parent="${currentFolderId || ''}">${icon('plus', 13)} ${tr('New Folder')}</button>` : ''}
           </div>
 
           <div class="row wrap" style="gap:4px;margin-bottom:12px;font-size:12.5px">
-            <button type="button" class="btn ghost sm" data-action="open-folder" data-id="">${icon('space', 13)} Root</button>
+            <button type="button" class="btn ghost sm" data-action="open-folder" data-id="">${icon('space', 13)} ${tr('Root')}</button>
             ${trail.map(f => `
               <span style="color:var(--muted)">/</span>
               <button type="button" class="btn ghost sm" data-action="open-folder" data-id="${f.id}">${esc(f.name)}</button>
@@ -579,11 +585,11 @@ window.Worksemble.Team = (() => {
                       <span class="kpi-icon yellow">${icon('space', 15)}</span>
                       <div class="row-meta">
                         <strong>${esc(f.name)}</strong>
-                        <small>${count} item${count === 1 ? '' : 's'}</small>
+                        <small>${count === 1 ? tr('{0} item', count) : tr('{0} items', count)}</small>
                       </div>
                     </div>
                     <div class="row" style="gap:4px">
-                      <button type="button" class="btn sm secondary" data-action="open-folder" data-id="${f.id}">Open</button>
+                      <button type="button" class="btn sm secondary" data-action="open-folder" data-id="${f.id}">${tr('Open')}</button>
                       ${!isEmployee ? `<button type="button" class="btn sm danger" data-action="delete-folder" data-id="${f.id}" data-space="${space.id}" data-name="${esc(f.name)}">${icon('trash', 13)}</button>` : ''}
                     </div>
                   </div>
@@ -598,12 +604,12 @@ window.Worksemble.Team = (() => {
                 <span class="kpi-icon">${icon('reporting', 16)}</span>
                 <div class="row-meta">
                   <strong>${esc(doc.title)}</strong>
-                  <small>${esc(doc.format)} · Updated ${Store.formatShortDate(doc.updated)}</small>
+                  <small>${tr('{0} · Updated {1}', esc(trv(doc.format)), Store.formatShortDate(doc.updated))}</small>
                 </div>
               </div>
-              <button type="button" class="btn sm secondary" data-action="preview-space-doc" data-id="${doc.id}">Open</button>
+              <button type="button" class="btn sm secondary" data-action="preview-space-doc" data-id="${doc.id}">${tr('Open')}</button>
             </div>
-          `).join('') || (childFolders.length ? '' : '<div class="empty-state"><strong>This folder is empty</strong></div>')}
+          `).join('') || (childFolders.length ? '' : `<div class="empty-state"><strong>${tr('This folder is empty')}</strong></div>`)}
         </div>
       </div>
     `;

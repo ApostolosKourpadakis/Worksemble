@@ -23,6 +23,21 @@ Required: first name, last name, username, password, email, date of birth and ac
 
 If step 3 fails, the retry button or the next login finishes the setup without creating a second account.
 
+## Joining a workspace
+
+A team member (`employees/{employeeId}`) is a record that projects, tasks, trainings, groups and events point to. A user (`users/{uid}`) is a real person with a login. The membership (`members/{uid}`) connects the two through `employeeId`, so whoever is connected to a record gets everything already assigned to it.
+
+| | Personal invitation | Team code |
+| --- | --- | --- |
+| Made from | *Invite* next to a team member | *Team code* on the Members page |
+| Works for | One person, once, 14 days | Anyone who has it, 30 days |
+| Result | The person becomes that team member at once | A request; an owner or admin accepts it and chooses which team member it is, or adds a new one |
+
+- Only owners and admins make codes, accept requests, change permissions and remove access. A code can give *Employee* or *Manager*, never *Admin* or *Owner*.
+- A code works as a link (`#/join?code=...`) or typed in, either at sign-up (*Join a workspace*) or later in *Your workspaces*.
+- Someone can belong to several workspaces and switch between them. The device remembers the last one.
+- Removing access ends the membership. The team member's record and history stay, and can be connected to a person again.
+
 ## Data structure
 
 | Document | Holds | Who can read it |
@@ -30,6 +45,8 @@ If step 3 fails, the retry button or the next login finishes the setup without c
 | `users/{uid}` | Private profile | Only that person |
 | `usernames/{lowercase name}` | `createdAt` only | Anyone, one name at a time (needed before sign-up) |
 | `organizations/{orgId}` | Organization or personal workspace | Its members |
+| `organizations/{orgId}/invites/{code}`, `inviteCodes/{code}` | Invitation codes | Anyone who knows the code; owners and admins see the list |
+| `organizations/{orgId}/joinRequests/{uid}` | Someone waiting to be accepted | That person, owners and admins |
 | `organizations/{orgId}/members/{uid}` | Role and status; decides all permissions | That person and employers |
 | `organizations/{orgId}/employees/{employeeId}` | Directory entry: name, work email, title, department, team, picture, skills, certifications | Its members |
 
