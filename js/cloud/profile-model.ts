@@ -39,6 +39,10 @@ export interface OptionalProfileDetails {
   degree: string;
   fieldOfStudy: string;
   specialization: string;
+  school: string;
+  /** Years, for example "2021". */
+  studyStart: string;
+  studyEnd: string;
   interests: string[];
 }
 
@@ -139,7 +143,7 @@ export function cleanList(values: readonly unknown[], maxItems: number, maxLengt
 
 const TEXT_LIMITS = {
   gender: 40, nationality: 80, city: 80, professionalTitle: 100, professionalField: 100, field: 100,
-  educationLevel: 120, degree: 120, fieldOfStudy: 120, specialization: 120
+  educationLevel: 120, degree: 120, fieldOfStudy: 120, specialization: 120, school: 120, studyStart: 4, studyEnd: 4
 } as const;
 
 export interface ProfileFormValues extends Partial<Record<keyof typeof TEXT_LIMITS, string>> {
@@ -163,6 +167,7 @@ export function buildProfilePatch(values: ProfileFormValues): { patch: ProfilePa
     texts[key] = text(values[key]);
     if (texts[key].length > TEXT_LIMITS[key]) errors[key] = tr('Use {0} characters or fewer.', TEXT_LIMITS[key]);
   }
+  if (texts.studyStart && texts.studyEnd && texts.studyEnd < texts.studyStart) errors.studyEnd = tr('The last year cannot be before the first.');
   const photoURL = text(values.photoURL);
   if (photoURL && photoURL.length > MAX_PHOTO_LENGTH) errors.photoURL = tr('That picture is too large.');
   else if (photoURL.startsWith('data:') && !PHOTO_RE.test(photoURL)) errors.photoURL = tr('Choose a JPG, PNG or WebP picture.');
@@ -195,7 +200,7 @@ export type ProfileSection = 'personal' | 'professional' | 'skills' | 'education
 /**
  * The profile is complete when all of these are filled in.
  * Department, project roles, trainings and tasks are excluded because the organization owns them.
- * Degree, field of study, specialization and certifications are excluded because not everyone has them.
+ * School, degree, field of study, years, specialization and certifications are excluded because not everyone has them.
  */
 const COMPLETION_FIELDS: readonly { key: keyof UserProfile; label: string; section: ProfileSection }[] = [
   { key: 'firstName', label: tr('First name'), section: 'personal' },

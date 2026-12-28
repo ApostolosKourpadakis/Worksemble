@@ -1,6 +1,8 @@
 /* Worksemble Modal Dialogs & Mobile More Menu */
 import { tr, trv } from './i18n/i18n.ts';
 import { finishedModal } from './modules/look-view.ts';
+import { eventForm, eventTone, locationModal, whereDetails } from './modules/event-view.ts';
+import { say } from './modules/mentions.ts';
 import { accessModal, requestModal, workspacesModal } from './cloud/joining-view.ts';
 
 window.Worksemble = window.Worksemble || {};
@@ -55,10 +57,11 @@ window.Worksemble.Modals = (() => {
       case 'add_space_note': return renderAddSpaceNoteModal(state, m.spaceId);
       case 'preview_space_doc': return renderPreviewSpaceDocModal(state, m.id);
       case 'create_space': return renderCreateSpaceModal(state);
-      case 'create_event': return renderCreateEventModal(state);
+      case 'create_event': return eventForm(state, shell, state.events.find(ev => ev.id === m.id) || null);
+      case 'location': return locationModal(state, shell, m.id);
       case 'event_detail': return renderEventDetailModal(state, m.id);
       case 'create_task': return renderCreateTaskModal(state);
-      case 'create_department': return renderCreateDepartmentModal(state);
+      case 'create_department': return renderDepartmentModal(state, m.name);
       case 'manage_department': return renderManageDepartmentModal(state, m.name);
       case 'create_group': return renderCreateGroupModal(state, m.id);
       case 'project': return renderProjectModal(state, m.id);
@@ -307,6 +310,12 @@ window.Worksemble.Modals = (() => {
               <div style="font-size:11.5px;color:var(--muted)">${tr('Assigned')}</div>
             </div>
           </div>
+          ${empTasks.length ? `
+            <div class="field-block" id="person-open-tasks">
+              <label class="field-label">${tr('Open tasks')}</label>
+              ${empTasks.slice(0, 6).map(t => `<div class="list-row"><span>${esc(t.title)}</span><strong>${Store.formatShortDate(t.deadline)}</strong></div>`).join('')}
+              ${empTasks.length > 6 ? `<p class="record-empty">${tr('and {0} more', empTasks.length - 6)}</p>` : ''}
+            </div>` : ''}
         ` : `
           <div class="callout" style="margin-bottom:14px">
             ${icon('lock', 16)}
@@ -755,102 +764,6 @@ window.Worksemble.Modals = (() => {
     );
   }
 
-  function renderCreateEventModal(state) {
-    return shell(
-      tr('Create Organizational Event'),
-      tr('Visible immediately on Calendar and in participants’ Employee schedules.'),
-      `
-        <form id="modal-create-event-form">
-          <div class="field-block">
-            <label class="field-label">${tr('Event Title')}</label>
-            <input name="title" class="field" required placeholder="${tr('e.g., Monthly Quality Review')}">
-          </div>
-          <div class="field-row">
-            <div class="field-block">
-              <label class="field-label">${tr('Event Type')}</label>
-              <select name="type" class="field">
-                ${Schedule.EVENT_TYPES.map(t => `<option value="${t.key}">${esc(t.label)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field-block">
-              <label class="field-label">${tr('Recurrence')}</label>
-              <select name="recurrence" class="field">
-                <option value="One-time">${tr('One-time')}</option>
-                <option value="Weekly">${tr('Weekly')}</option>
-                <option value="Bi-weekly">${tr('Bi-weekly')}</option>
-                <option value="Monthly">${tr('Monthly')}</option>
-              </select>
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field-block">
-              <label class="field-label">${tr('Date')}</label>
-              <input name="date" type="date" class="field" value="${Store.shiftDate(1)}" required>
-            </div>
-            <div class="field-block">
-              <label class="field-label">${tr('Location / Link')}</label>
-              <input name="location" class="field" value="Downtown Hub / Stream" required>
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field-block">
-              <label class="field-label">${tr('Start Time')}</label>
-              <input name="start" type="time" class="field" value="10:00" required>
-            </div>
-            <div class="field-block">
-              <label class="field-label">${tr('End Time')}</label>
-              <input name="end" type="time" class="field" value="11:00" required>
-            </div>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${tr('Description')}</label>
-            <textarea name="description" class="field" style="min-height:68px" placeholder="${tr('Agenda or preparation notes...')}"></textarea>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${tr('Assign Participants')}</label>
-            <div style="max-height:140px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
-              ${state.employees.map(e => `
-                <label class="checklist-item">
-                  <input type="checkbox" name="participants" value="${e.id}" checked>
-                  <span>${esc(e.name)} (${esc(e.department)})</span>
-                </label>
-              `).join('')}
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field-block">
-              <label class="field-label">${tr('Or address a Group')}</label>
-              <div style="max-height:110px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
-                ${(state.groups || []).map(g => `
-                  <label class="checklist-item">
-                    <input type="checkbox" name="audienceGroupIds" value="${g.id}">
-                    <span>${esc(g.name)} (${(g.memberEmployeeIds || []).length})</span>
-                  </label>
-                `).join('') || `<span style="font-size:12px;color:var(--muted)">${tr('No groups yet.')}</span>`}
-              </div>
-            </div>
-            <div class="field-block">
-              <label class="field-label">${tr('Or address a Department')}</label>
-              <div style="max-height:110px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px">
-                ${(state.organization.departments || []).map(d => `
-                  <label class="checklist-item">
-                    <input type="checkbox" name="audienceDepartmentIds" value="${esc(d)}">
-                    <span>${esc(d)}</span>
-                  </label>
-                `).join('')}
-              </div>
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
-            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Save Event')}</button>
-          </div>
-        </form>
-      `,
-      true
-    );
-  }
-
   function renderEventDetailModal(state, eventId) {
     const ev = state.events.find(e => e.id === eventId);
     if (!ev) return '';
@@ -864,11 +777,11 @@ window.Worksemble.Modals = (() => {
       `${meta.label} · ${Store.formatDate(ev.date)} · ${ev.start}–${ev.end}`,
       `
         <div class="row wrap" style="margin-bottom:12px">
-          <span class="badge ${meta.badge}">${esc(meta.label)}</span>
+          <span class="badge event-badge ${eventTone(ev)}">${esc(meta.label)}</span>
           <span class="badge">${esc(trv(ev.recurrence) || tr('One-time'))}</span>
-          <span class="badge">${icon('pin', 12)} ${esc(ev.location)}</span>
         </div>
-        <p style="margin:0 0 16px;color:var(--ink-2)">${esc(ev.description || tr('No description provided.'))}</p>
+        ${whereDetails(ev)}
+        <p style="margin:0 0 16px;color:var(--ink-2)">${ev.description ? say(ev.description) : tr('No description provided.')}</p>
         <div class="field-label">${tr('Participants ({0})', ev.participants.length)}</div>
         <div class="filter-pills" style="margin-bottom:14px">
           ${ev.participants.map(pid => {
@@ -888,6 +801,7 @@ window.Worksemble.Modals = (() => {
         ` : ''}
         <div class="modal-foot">
           ${canDeleteEvent ? `<button type="button" class="btn danger" data-action="delete-event" data-id="${ev.id}">${tr('Delete Event')}</button>` : ''}
+          ${isEmployee ? '' : `<button type="button" class="btn secondary" data-action="edit-event" data-id="${ev.id}">${icon('edit', 14)} ${tr('Edit event')}</button>`}
           <button type="button" class="btn" data-action="close-modal">${tr('Close')}</button>
         </div>
       `
@@ -939,23 +853,25 @@ window.Worksemble.Modals = (() => {
     );
   }
 
-  function renderCreateDepartmentModal(state) {
+  /** For a new department, or to rename the one called `name`. */
+  function renderDepartmentModal(state, name) {
+    const doc = (state.departments || []).find(d => d.name === name);
     return shell(
-      tr('Create Department'),
-      tr('Departments group members by function across your Team.'),
+      name ? tr('Edit department') : tr('Create Department'),
+      name ? tr('The new name appears everywhere: members, spaces, trainings and events.') : tr('Departments group members by function across your Team.'),
       `
-        <form id="modal-create-department-form">
+        <form id="modal-create-department-form" data-name="${esc(name || '')}">
           <div class="field-block">
             <label class="field-label">${tr('Department name')}</label>
-            <input name="name" class="field" required maxlength="60" placeholder="${tr('e.g., Accounting')}">
+            <input name="name" class="field" required maxlength="60" value="${esc(name || '')}" placeholder="${tr('e.g., Accounting')}">
           </div>
           <div class="field-block">
             <label class="field-label">${tr('Description')}</label>
-            <textarea name="description" class="field" maxlength="300" style="min-height:64px" placeholder="${tr('What this department is responsible for...')}"></textarea>
+            <textarea name="description" class="field" maxlength="300" style="min-height:64px" placeholder="${tr('What this department is responsible for...')}">${esc(doc ? doc.description : '')}</textarea>
           </div>
           <div class="modal-foot">
             <button type="button" class="btn secondary" data-action="close-modal">${tr('Cancel')}</button>
-            <button type="submit" class="btn">${icon('plus', 14)} ${tr('Create Department')}</button>
+            <button type="submit" class="btn">${icon(name ? 'check' : 'plus', 14)} ${name ? tr('Save changes') : tr('Create Department')}</button>
           </div>
         </form>
       `

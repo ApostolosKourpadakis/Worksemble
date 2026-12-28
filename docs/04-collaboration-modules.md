@@ -109,7 +109,11 @@ Event types (fixed list + custom):
 
 Event fields: title, type, date, start, end, location, participants (members / groups / departments), description, recurrence (one-time / repeating), project link (optional).
 
-Events appear in the Calendar and can notify participants.
+Events appear in the Calendar and can notify participants. Owners, admins and managers can edit them; participants are told.
+
+- **Colour:** one of nine, or automatic from the event type.
+- **Location:** a saved location, or another place chosen on a map (OpenStreetMap, free, no key). Owners and admins keep the saved locations in Settings (`organizations.settings.locations`, up to 50). The map looks up an address only when someone presses *Search* or moves the pin.
+- **Online link:** pasted, or made with *Create link* (a hard to guess Jitsi Meet room; the first person to open it signs in there).
 
 ---
 
@@ -131,5 +135,8 @@ Single Notification Center fed by:
 - Announcements published to an audience
 - Event created / changed
 - Level-up / phase changes
+- Mentions
+
+**Mentions:** "@Name" in chat, training blocks, events, tasks, notes and announcements. It is saved as plain text and marked when shown. Only people who can open the place are told. Employees can only send this notice to people in the same chat (`isChatMention` in `firestore.rules`).
 
 Each notification has a category, title, detail and a route target. Read state is per user. Preferences can mute categories.

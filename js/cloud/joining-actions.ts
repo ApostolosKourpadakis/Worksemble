@@ -67,7 +67,7 @@ export async function joiningAction(action: string, el: HTMLElement, tools: Tool
       const role = (current?.role || input('invite-role') || 'employee') as Role;
       if (current && !confirm(tr('The current code will stop working. Create a new one?'))) return;
       await once(tools, async () => {
-        await createInvite(state, id || null, role);
+        await createInvite(state, id || null, role, current ? !!current.auto : (document.getElementById('invite-auto') as HTMLInputElement | null)?.checked);
         return tr('The code is ready to share.');
       });
       return;

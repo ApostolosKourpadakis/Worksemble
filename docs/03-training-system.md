@@ -56,6 +56,8 @@ All blocks are drag-and-drop and reorderable inside a module.
 | **File Reference** | Link to a document | title, url/ref, description | download vs preview |
 | **Acknowledgement** | Explicit consent/confirmation | statement | required checkbox |
 
+Every type has its own colour, and steps are numbered 1, 2, 3; steps inside an If carry its number and the option (3A.1). New blocks start empty and show an example in gray, which is never saved; a step nobody wrote in cannot be published.
+
 ### Rich text editor requirements (Text block)
 
 Like a word processor / design editor: bold, italic, underline, font family, font size, text color, highlight, alignment, ordered/unordered lists, links, code, blockquote, undo/redo, drag ordering.

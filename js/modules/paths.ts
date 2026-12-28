@@ -60,6 +60,22 @@ export function places(blocks: Step[], i: number): Place[] {
   return found;
 }
 
+export const optionLetter = (option: number) => 'ABCDEFGH'[option] || String(option + 1);
+
+/** 1, 2, 3… for the main sequence. Steps inside an If carry its number and the option: 3A.1, 3A.2, 3B.1. */
+export function stepLabels(blocks: Step[]): string[] {
+  const labels: string[] = [];
+  const used = new Map<string, number>();
+  blocks.forEach((_, i) => {
+    const [place] = places(blocks, i);
+    const group = place ? `${labels[place.choice]}${optionLetter(place.option)}` : '';
+    const number = (used.get(group) || 0) + 1;
+    used.set(group, number);
+    labels.push(group ? `${group}.${number}` : String(number));
+  });
+  return labels;
+}
+
 const groupKey = (blocks: Step[], i: number) => {
   const [place] = places(blocks, i);
   return place ? `${place.choice}:${place.option}` : '';
@@ -379,7 +395,7 @@ export function trainingProblem(source: Step[]): string {
   const blocks = link(source || []);
   for (const [i, blk] of blocks.entries()) {
     const problem = exerciseProblem(blk);
-    if (problem) return tr('Step {0} “{1}” is not ready: {2}.', i + 1, blk.title || '', problem);
+    if (problem) return tr('Step {0} “{1}” is not ready: {2}.', stepLabels(blocks)[i], blk.title || '', problem);
   }
   if (!blocks.length || !needsParts(blocks)) return '';
   const ends = new Set([blocks.length]);
@@ -388,7 +404,7 @@ export function trainingProblem(source: Step[]): string {
     blocks.forEach((_, i) => { if (targets(blocks, i).some(target => ends.has(target))) ends.add(i); });
   }
   const stuck = [...reachable(blocks)].filter(i => !ends.has(i)).sort((a, b) => a - b)[0];
-  if (stuck !== undefined) return tr('Step {0} “{1}” is not ready: {2}.', stuck + 1, blocks[stuck].title || '', tr('its path goes round in circles and never reaches the end'));
+  if (stuck !== undefined) return tr('Step {0} “{1}” is not ready: {2}.', stepLabels(blocks)[stuck], blocks[stuck].title || '', tr('its path goes round in circles and never reaches the end'));
   return trainingParts(blocks) ? '' : tr('This training has too many different paths. Let some of them meet again earlier.');
 }
 

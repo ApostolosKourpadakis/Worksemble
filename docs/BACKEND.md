@@ -99,9 +99,9 @@ Consequences are listed in §10 (trade-offs).
 | Channels + messages | read/post in all (sender employee id `null` allowed) | `isOrgWide == true` or `memberEmployeeIds` contains their employee id; post as themselves only | delete channels; delete any message |
 | Events | read/write | read | delete |
 | Tasks | read/write | read own; update only `status`, `completedAt`, `updatedAt` | delete |
-| Notifications | read all; create targeted/all | read `visibleTo == 'all'` or targeted to their employee id; create denied; own read markers | — |
+| Notifications | read all; create targeted/all | read `visibleTo == 'all'` or targeted to their employee id; create only a mention for someone in the same chat; own read markers | — |
 | Invites (`invites/{code}`) | — | get one by its code (public; holds the workspace name, role and the invited name) | list, create, delete; never updated |
-| Join requests (`joinRequests/{uid}`) | — | create with a valid team code, read and delete own | read, accept, delete |
+| Join requests (`joinRequests/{uid}`) | — | create with a valid workspace link code, read and delete own | read, accept, delete |
 | `inviteCodes/{code}` | — | get one by its code; never listed | created and deleted only together with the invitation |
 | `users/{uid}` | — | self get/create/update. Create requires every registration field, the caller's own email and a username reservation; update excludes `email` and `accountType` | — |
 | `usernames/{name}` | — | get one name (public, holds no personal data); create/delete only together with a matching change to one's own profile; never listed or updated | — |
@@ -131,11 +131,11 @@ organizations/{orgId}                        { name, industry, timezone, languag
     notes/{id}                               { title, body, author, authorUid, createdAt, updatedAt }
   channels/{channelId}                       { name, kind, topic, isOrgWide, isDirect, peerId, memberEmployeeIds, createdBy, createdAt }
     messages/{messageId}                     { senderUid, senderEmployeeId, senderName, senderRole, text, attachment, createdAt }
-  events/{eventId}                           { title, type, date, start, end, location, recurrence, participants[], description }
+  events/{eventId}                           { title, type, date, start, end, location, place?, link?, color?, recurrence, participants[], description }
   tasks/{taskId}                             { title, description, assigneeId, team, priority, status, deadline, completedAt }
   notifications/{notificationId}             { category, title, detail, route, targetId, visibleTo, recipientEmployeeId?, createdAt, createdBy }
     reads/{uid}                              { readAt } per-user marker (self-only)
-  invites/{code}                             { kind: 'person'|'team', orgName, role, employeeId, name, createdBy, createdAt, expiresAt }
+  invites/{code}                             { kind: 'person'|'team', orgName, role, employeeId, name, auto?, createdBy, createdAt, expiresAt }
   joinRequests/{uid}                         { uid, email, displayName, code, createdAt }
 inviteCodes/{code}                           { orgId } which organization a typed code belongs to
 ```

@@ -2,8 +2,9 @@
  *
  * Run with: npm run test:e2e   (starts the Auth + Firestore emulators; never touches the live project)
  * Uses the installed Microsoft Edge or Google Chrome. Scenarios are independent; four run at a time.
- * E2E_ONLY=paths runs only the scenarios whose name contains "paths".
+ * E2E_ONLY=paths runs only the scenarios whose name contains "paths"; E2E_ONLY="paths|events" runs both.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -68,10 +69,13 @@ if (!browser) throw new Error('Install Microsoft Edge or Google Chrome to run th
 
 /* ------------------------------ helpers ------------------------------ */
 
+/** The pages of the scenario that is running, to photograph them when it fails. */
+const opened = new AsyncLocalStorage();
 async function openPage(viewport = { width: 1280, height: 900 }, url = live.url) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
+  opened.getStore()?.push(page);
   page.crashes = [];
   page.on('pageerror', err => page.crashes.push(err.message));
   await page.goto(url);
@@ -174,6 +178,16 @@ async function newCode(page) {
   await page.waitForSelector('[data-invite-code]');
   return (await page.locator('[data-invite-code]').innerText()).trim();
 }
+/** Writes the gray example texts into the empty fields of the builder, as an author would type them. */
+const fillExamples = page => page.evaluate(() => {
+  const title = document.querySelector('[data-builder-meta=title]');
+  const fields = document.querySelectorAll('.builder-block input[data-block-idx]:not([type=checkbox], [type=radio], [data-block-field=section]), .builder-block textarea');
+  for (const field of [title, ...fields]) {
+    if (field.value || !field.placeholder) continue;
+    field.value = field.placeholder;
+    for (const type of ['input', 'change']) field.dispatchEvent(new Event(type, { bubbles: true }));
+  }
+});
 const closeModal = page => page.locator('.modal-foot [data-action=close-modal]').click();
 /** Signs up with an invitation code, up to the last button. */
 async function signUpToJoin(page, someone, code) {
@@ -427,6 +441,7 @@ const scenarios = {
     await loaded(page);
     assert.equal(sent.length, 1, 'the wrong file type was never sent');
     assert.ok(sent[0].includes('authenticated') && !sent[0].includes('secret'));
+    await fillExamples(page);
     await shot(page, 'media-builder');
     await page.locator('[data-action=publish-builder-training]').first().click();
     await page.waitForSelector('.toast');
@@ -470,6 +485,13 @@ const scenarios = {
     while (await page.locator('[data-action=builder-del-block]').count()) await page.locator('[data-action=builder-del-block]').first().click();
     for (const type of ['quiz', 'multi', 'match', 'order', 'typed']) await page.click(`[data-action=builder-add-block][data-type=${type}]`);
     const card = n => page.locator('.builder-block').nth(n);
+
+    // The examples are only shown in gray: an empty step cannot be published.
+    await page.fill('[data-builder-meta=title]', 'Safety');
+    assert.equal(await card(0).locator('[data-block-field=question]').inputValue(), '');
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'still empty' }).waitFor();
+    await fillExamples(page);
 
     // Quiz: drop the first option; the second one stays the right answer.
     await card(0).locator('[data-action=builder-remove-row]').first().click();
@@ -584,6 +606,7 @@ const scenarios = {
     const titles = ['Start', 'Question', 'Why', 'Pick', 'Extra', 'Sign'];
     for (const type of ['text', 'typed', 'checklist', 'choice', 'text', 'ack']) await page.click(`[data-action=builder-add-block][data-type=${type}]`);
     for (const [i, title] of titles.entries()) await page.locator('.builder-block [data-block-field=title]').nth(i).fill(title);
+    await fillExamples(page);
     const go = async (n, key, target) => {
       await page.locator('.builder-block').nth(n).locator(`[data-path-key="${key}"]`).evaluate((el, label) => {
         el.value = [...el.options].find(option => option.textContent.trim() === label).value;
@@ -670,8 +693,8 @@ const scenarios = {
     for (let i = 2; i < names.length; i += 1) await page.locator('[data-action=builder-add-row]').click();
     const option = n => page.locator('.if-option').nth(n);
     for (const [i, name] of names.entries()) await option(i).locator(`[data-block-opt="${i}"]`).first().fill(name);
-    await page.locator('.type-if > .field-block [data-block-field=title]').fill('The document topic');
-    await page.locator('.type-ack [data-block-field=title]').fill('End');
+    await page.locator('.tone-pink > .field-block [data-block-field=title]').fill('The document topic');
+    await page.locator('.tone-purple [data-block-field=title]').fill('End');
     const add = async (n, type, title) => {
       const count = await option(n).locator('.builder-block').count();
       await option(n).locator('select.if-add').evaluate((el, value) => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); }, type);
@@ -683,6 +706,7 @@ const scenarios = {
     await option(0).locator('.builder-block').nth(1).locator('textarea').fill('Task 1\nTask 2');
     await page.locator('[data-continues]', { hasText: 'End' }).waitFor();
     await shot(page, 'if-builder');
+    await fillExamples(page);
     // Removing an option asks first, because it has steps.
     page.once('dialog', dialog => dialog.accept());
     await option(3).locator('[data-action=builder-remove-row]').first().click();
@@ -759,7 +783,7 @@ const scenarios = {
     await page.click('.auth-submit');
     /** Everything on screen that is still in English, apart from names and what the workspace itself contains. */
     const english = () => page.evaluate(() => {
-      const names = /Worksemble|Firebase( Authentication)?|Cloud Firestore|Google|browser|Email|email|English|PDF|CSV|HR|KPI|GDPR|JPG|PNG|WebP|Ann|Lee|Kafe|General|Core Team|Europe\/Athens|Northline Group|[\w.]*@[\w.]+|\b\w{20}\b|alex\.pappas|WS|XP|Ctrl K|Barista|Chrome|Edge|Photoshop|front-end|back-end|full stack|Microsoft Office/g;
+      const names = /Worksemble|Firebase( Authentication)?|Cloud Firestore|Google|browser|Email|email|English|PDF|CSV|HR|KPI|GDPR|JPG|PNG|WebP|Ann|Lee|Kafe|General|Core Team|Europe\/Athens|Northline Group|[\w.]*@[\w.]+|\b\w{20}\b|alex\.pappas|WS|XP|Ctrl K|Barista|Chrome|Edge|Photoshop|front-end|back-end|full stack|Microsoft Office|\(BSc\)/g;
       const seen = [];
       for (const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walker.nextNode();) {
         const { parentElement, textContent } = walker.currentNode;
@@ -810,6 +834,7 @@ const scenarios = {
     const org = db.doc(`organizations/${orgId}`);
     await page.evaluate(() => { location.hash = '#/training'; });
     await page.locator('main [data-action=new-training-blank]').first().click();
+    await fillExamples(page);
     const pick = (key, value) => page.click(`[data-look=${key}][data-value=${value}]`);
     await pick('color', 'purple');
     await pick('icon', 'shield');
@@ -946,7 +971,8 @@ const scenarios = {
     await addPerson(page, 'Eva Moss', 'eva.moss@example.test');
     const employee = (await org.collection('employees').where('name', '==', 'Eva Moss').get()).docs[0];
     await closeModal(page);
-    await page.locator('[data-action=open-access]', { hasText: 'Team code' }).click();
+    await page.locator('[data-action=open-access]', { hasText: 'Workspace link' }).click();
+    await page.locator('.join-ways label', { hasText: 'Ask me first' }).click();
     const code = await newCode(page);
     await closeModal(page);
 
@@ -993,7 +1019,8 @@ const scenarios = {
 
   async 'joining: someone with a workspace joins another one and switches between them'() {
     const { page: boss, orgId, org } = await ownerWithTeam('host', 'Museum');
-    await boss.locator('[data-action=open-access]', { hasText: 'Team code' }).click();
+    await boss.locator('[data-action=open-access]', { hasText: 'Workspace link' }).click();
+    await boss.locator('.join-ways label', { hasText: 'Ask me first' }).click();
     const code = await newCode(boss);
     await closeModal(boss);
 
@@ -1044,6 +1071,195 @@ const scenarios = {
     return page;
   },
 
+  async 'details: builder fields, skills, mentions, departments and open tasks'() {
+    const { page, uid, orgId, org } = await ownerWithTeam('details', 'Bakery');
+    const { employeeId: ownerEmployee } = await read(`organizations/${orgId}/members/${uid}`);
+    await addPerson(page, 'Bo Ray', 'bo.ray@example.test');
+    const bo = (await org.collection('employees').where('name', '==', 'Bo Ray').get()).docs[0];
+    await closeModal(page);
+
+    // Two open tasks given to the owner are on their profile.
+    await page.evaluate(() => { location.hash = '#/workload'; });
+    for (const title of ['Order flour', 'Clean the oven']) {
+      await page.locator('[data-action=open-create-task]').first().click();
+      await page.fill('.modal [name=title]', title);
+      await setSelect(page, '.modal [name=assigneeId]', ownerEmployee);
+      await page.locator('.modal [type=submit]').click();
+      await page.locator('.modal').waitFor({ state: 'detached' });
+    }
+    await page.evaluate(() => { location.hash = '#/profile'; });
+    await page.getByText('My open tasks').first().waitFor();
+    const work = await page.locator('#profile-work-records').innerText();
+    assert.match(work, /Order flour/);
+    assert.match(work, /Clean the oven/);
+    await shot(page, 'details-profile');
+
+    // The first department can have any name, everywhere it is used.
+    await page.evaluate(() => { location.hash = '#/settings'; });
+    await page.locator('[data-action=edit-department]').first().click();
+    const before = (await org.get()).data().departments[0];
+    await page.fill('#modal-create-department-form [name=name]', 'Front of house');
+    await page.locator('#modal-create-department-form [type=submit]').click();
+    await page.locator('[data-action=edit-department][data-name="Front of house"]').waitFor();
+    assert.ok(!(await org.get()).data().departments.includes(before));
+    assert.equal((await org.collection('employees').where('department', '==', before).get()).size, 0, 'nobody is left in the old name');
+    await shot(page, 'details-settings');
+
+    await page.evaluate(() => { location.hash = '#/training'; });
+    await page.locator('main [data-action=new-training-blank]').first().click();
+    await page.fill('[data-builder-meta=title]', 'Opening');
+    // Skills: every skill in our own list, or something new.
+    await page.click('#bld-skill');
+    const rows = page.locator('.suggest-list [role=option]');
+    assert.ok(await rows.count() >= 45, 'every skill is offered');
+    await shot(page, 'details-skills');
+    await page.fill('#bld-skill', 'Bread sc');
+    await page.keyboard.type('oring');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('[data-builder-meta=skillName]').inputValue(), 'Bread scoring');
+
+    // Each type has its own colour, and the blocks scroll apart from the list of types.
+    for (const type of ['text', 'video', 'quiz', 'checklist', 'ack']) await page.click(`[data-action=builder-add-block][data-type=${type}]`);
+    const colors = await page.locator('.builder-block').evaluateAll(els => els.map(el => getComputedStyle(el).getPropertyValue('--tone').trim()));
+    assert.ok(new Set(colors).size >= 5, colors.join(' '));
+    await fillExamples(page);
+
+    // "@" offers the people of the workspace, also inside a block.
+    const body = page.locator('.builder-block textarea').first();
+    await body.fill('');
+    await body.pressSequentially('Ask @Bo');
+    await rows.filter({ hasText: 'Bo Ray' }).waitFor();
+    assert.equal(await rows.count(), 1, 'only the people whose name fits');
+    await shot(page, 'details-builder');
+    await page.keyboard.press('Enter');
+    assert.equal(await body.inputValue(), 'Ask @Bo Ray ');
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.locator('[data-action=toggle-builder-preview]').first().click();
+    await page.locator('.mention', { hasText: '@Bo Ray' }).first().waitFor();
+    await page.locator('[data-action=toggle-builder-preview]').first().click();
+    await page.locator('[data-action=publish-builder-training]').first().click();
+    await page.locator('.toast', { hasText: 'published' }).waitFor();
+    const notices = (await org.collection('notifications').where('category', '==', 'Mention').get()).docs.map(doc => doc.data());
+    assert.deepEqual(notices.map(n => n.recipientEmployeeId), [bo.id]);
+    return page;
+  },
+
+  async 'events: a saved location, a map pin, a colour and a link, then edited'() {
+    const { page, org } = await ownerWithTeam('events', 'Stores');
+    await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ body: fs.readFileSync('public/icons/icon-192.png'), contentType: 'image/png' }));
+    const asked = [];
+    await page.route('https://nominatim.openstreetmap.org/**', route => {
+      asked.push(route.request().url());
+      const hit = { lat: '37.9755', lon: '23.7348', display_name: 'Ermou 1, Athens' };
+      return route.fulfill({ json: route.request().url().includes('/search') ? [hit] : { ...hit, display_name: 'Ermou 9, Athens' }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    });
+    await page.evaluate(() => { location.hash = '#/settings'; });
+    await page.locator('[data-action=open-location]').first().click();
+    await page.fill('#location-form [name=placeName]', 'Store 1');
+    await page.fill('[data-place-search]', 'Ermou 1');
+    assert.equal(asked.length, 0, 'nothing is looked up while typing');
+    await page.keyboard.press('Enter');
+    await page.locator('.place-pin').waitFor();
+    assert.equal(await page.inputValue('#place-address'), 'Ermou 1, Athens');
+    await shot(page, 'events-location');
+    await page.locator('#location-form [type=submit]').click();
+    await page.locator('#saved-locations', { hasText: 'Store 1' }).waitFor();
+    const [store] = (await org.get()).data().settings.locations;
+    assert.deepEqual([store.name, store.lat, store.lng], ['Store 1', 37.9755, 23.7348]);
+
+    await page.evaluate(() => { location.hash = '#/calendar'; });
+    await page.locator('[data-action=open-create-event]').first().click();
+    await page.fill('#event-form [name=title]', 'Stock count');
+    await page.locator('.event-colors .tone-green').click();
+    await setSelect(page, '#event-form [name=placeId]', store.id);
+    await page.click('[data-action=create-meeting-link]');
+    assert.match(await page.inputValue('#event-link'), /^https:\/\/meet\.jit\.si\/Worksemble-[0-9a-f]{24}$/);
+    await shot(page, 'events-form');
+    // A mistake is explained in the window, and nothing typed is lost.
+    await setDate(page, '#event-form [name=end]', '09:00');
+    await page.locator('#event-form [type=submit]').click();
+    await page.locator('[data-form-error]', { hasText: 'later than' }).waitFor();
+    assert.equal(await page.inputValue('#event-form [name=title]'), 'Stock count');
+    await setDate(page, '#event-form [name=end]', '12:00');
+    await page.locator('#event-form [type=submit]').click();
+    await page.locator('#event-form').waitFor({ state: 'detached' });
+    const saved = async () => (await org.collection('events').get()).docs.map(doc => doc.data());
+    const [first] = await saved();
+    assert.deepEqual([first.title, first.color, first.location, first.place.id], ['Stock count', 'green', 'Store 1', store.id]);
+    await page.locator('.cal-event-chip', { hasText: 'Stock count' }).first().waitFor();
+    await shot(page, 'events-calendar');
+
+    // Edit it: another place, chosen on the map, and another colour.
+    await page.locator('.cal-event-chip', { hasText: 'Stock count' }).first().click();
+    await page.locator('.modal .event-where', { hasText: 'Store 1' }).waitFor();
+    await shot(page, 'events-details');
+    await page.click('.modal [data-action=edit-event]');
+    assert.equal(await page.inputValue('#event-form [name=title]'), 'Stock count');
+    await page.locator('.event-colors .tone-red').click();
+    await setSelect(page, '#event-form [name=placeId]', 'other');
+    await page.fill('#event-form [name=placeName]', 'Harbour');
+    await page.locator('.place-map.leaflet-container').scrollIntoViewIfNeeded();
+    await page.locator('.place-map.leaflet-container').click({ position: { x: 100, y: 100 } });
+    await page.waitForFunction(() => document.querySelector('#place-address').value === 'Ermou 9, Athens');
+    await shot(page, 'events-map');
+    await page.locator('#event-form [type=submit]').click();
+    await page.locator('#event-form').waitFor({ state: 'detached' });
+    const after = await saved();
+    assert.equal(after.length, 1, 'the same event');
+    assert.deepEqual([after[0].color, after[0].location, after[0].link, typeof after[0].place.lat], ['red', 'Harbour', first.link, 'number']);
+    await page.setViewportSize({ width: 375, height: 760 });
+    await shot(page, 'events-calendar-phone');
+    await page.locator('main [data-action=open-event-detail]:visible').first().click();
+    await page.click('.modal [data-action=edit-event]');
+    await noSidewaysScroll(page, 'the event form');
+    await shot(page, 'events-form-phone');
+    return page;
+  },
+
+  async 'joining: an open workspace link lets people in at once, as plain employees'() {
+    const { page, uid: ownerUid, orgId, org } = await ownerWithTeam('open', 'Cinema');
+    await page.locator('[data-action=open-access]', { hasText: 'Workspace link' }).click();
+    await shot(page, 'join-ways');
+    const code = await newCode(page);
+    await org.collection('channels').doc('all').set({ name: 'Everyone', description: '', kind: 'team', isOrgWide: true, memberEmployeeIds: [], createdBy: ownerUid, createdAt: new Date(), updatedAt: new Date() });
+    const people = [person('fay'), person('gil')];
+    for (const someone of people) {
+      const phone = await openPage({ width: 375, height: 760 }, `${live.url}#/join?code=${code}`);
+      await fillAccount(phone, someone);
+      await phone.click('.auth-submit');
+      await phone.click('.auth-submit');
+      await phone.waitForSelector('[data-invite]');
+      await phone.click('.auth-submit');
+      await phone.waitForSelector('.app-shell');
+      const { uid } = await adminAuth.getUserByEmail(someone.email);
+      const member = await read(`organizations/${orgId}/members/${uid}`);
+      assert.equal(member.role, 'employee');
+      const record = (await org.collection('employees').doc(member.employeeId).get()).data();
+      assert.deepEqual([record.name, record.department, record.authUid], ['Ann Lee', 'Unassigned', uid]);
+      assert.deepEqual(phone.crashes, []);
+      await shot(phone, 'join-open-first-screen');
+      if (someone !== people[1]) { await phone.context().close(); continue; }
+
+      // An employee mentions the owner in the chat, and the owner is told.
+      const { employeeId } = await read(`organizations/${orgId}/members/${ownerUid}`);
+      const ownerName = (await org.collection('employees').doc(employeeId).get()).data().name;
+      await phone.evaluate(() => { location.hash = '#/chatroom'; });
+      await phone.fill('[data-mentions]', `Hello @${ownerName}`);
+      await phone.press('[data-mentions]', 'Enter');
+      await phone.locator('.mention').first().waitFor();
+      let told = [];
+      for (let i = 0; i < 30 && !told.length; i += 1) {
+        await phone.waitForTimeout(100);
+        told = (await org.collection('notifications').where('category', '==', 'Mention').get()).docs.map(doc => doc.data().recipientEmployeeId);
+      }
+      // Everyone in this test has the same name, so everyone but the sender is told.
+      assert.ok(told.includes(employeeId) && !told.includes(member.employeeId), told.join());
+      await phone.context().close();
+    }
+    assert.equal((await org.collection('invites').get()).size, 1, 'the link still works');
+    return page;
+  },
+
   async 'missing Firebase settings: explains the problem, demo only on request'() {
     const page = await openPage(undefined, bare.url);
     await page.getByText('Firebase is not connected').waitFor();
@@ -1060,8 +1276,8 @@ const scenarios = {
 /* -------------------------------- run -------------------------------- */
 
 const outcomes = [];
-const queue = Object.entries(scenarios).filter(([name]) => name.includes(process.env.E2E_ONLY || ''));
-const runScenario = async ([name, scenario]) => {
+const queue = Object.entries(scenarios).filter(([name]) => (process.env.E2E_ONLY || '').split('|').some(part => name.includes(part)));
+const runScenario = ([name, scenario]) => opened.run([], async () => {
   try {
     const page = await scenario();
     await page.context().close();
@@ -1069,10 +1285,11 @@ const runScenario = async ([name, scenario]) => {
     console.log(`  ok    ${name}`);
     return true;
   } catch (err) {
+    await Promise.all(opened.getStore().map((page, i) => shot(page, `FAIL ${name.replace(/\W+/g, ' ').slice(0, 30)} ${i}`).catch(() => {})));
     console.log(`  FAIL  ${name}\n        ${String(err.message).split('\n').slice(0, 6).join('\n        ')}\n        ${(String(err.stack).match(/test-auth-e2e\.mjs:\d+/g) || []).slice(0, 2).join(' < ')}`);
     return false;
   }
-};
+});
 await Promise.all(Array.from({ length: 4 }, async () => {
   while (queue.length) outcomes.push(await runScenario(queue.shift()));
 }));

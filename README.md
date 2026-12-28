@@ -10,7 +10,7 @@ Workforce collaboration, development and management platform. Vite, JavaScript/T
 
 ## Check it
 
-`npm run typecheck`, `npm run lint`, `npm run test:profile`, `npm run test:i18n`, `npm run test:exercises`, `npm run test:paths`, `npm run test:look`, `npm run test:rules`, `npm run verify:rules`, `npm run test:e2e`, `npm run test:pwa`, `npm run build`
+`npm run typecheck`, `npm run lint`, `npm run test:profile`, `npm run test:i18n`, `npm run test:exercises`, `npm run test:paths`, `npm run test:look`, `npm run test:details`, `npm run test:rules`, `npm run verify:rules`, `npm run test:e2e`, `npm run test:pwa`, `npm run build`
 
 ## Read more
 

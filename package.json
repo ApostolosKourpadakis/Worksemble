@@ -20,6 +20,7 @@
     "icons": "node scripts/generate-icons.mjs",
     "test:exercises": "node --test scripts/test-exercises.mjs",
     "test:paths": "node --test scripts/test-paths.mjs",
+    "test:details": "node --test scripts/test-details.mjs",
     "test:look": "node --test scripts/test-look.mjs",
     "test:i18n": "node --test scripts/test-i18n.mjs",
     "test:media": "node --test scripts/test-media.mjs",
@@ -36,11 +37,13 @@
     "deploy": "npm run build && node scripts/run-firebase.mjs deploy --only hosting,firestore:rules,firestore:indexes"
   },
   "dependencies": {
-    "firebase": "^12.19.0"
+    "firebase": "^12.19.0",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@firebase/rules-unit-testing": "^5.0.0",
+    "@types/leaflet": "^1.9.23",
     "eslint": "^10.17.0",
     "firebase-admin": "^14.7.0",
     "firebase-tools": "^15.40.0",

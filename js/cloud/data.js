@@ -13,6 +13,8 @@
 import { answerKey } from '../modules/exercise-logic.ts';
 import { cleanLook } from '../modules/look.ts';
 import { ROUTED, needsParts, stepChecks, trainingParts, trainingProblem } from '../modules/paths.ts';
+import { cleanLink, cleanLocations, cleanPlace } from '../modules/places.ts';
+import { cleanColor } from '../modules/event-view.ts';
 import {
   collection,
   doc,
@@ -396,6 +398,11 @@ function mapMessage(m, channelId) {
   };
 }
 
+/** Only web addresses are ever shown as a link. */
+function safeLink(link) {
+  try { return cleanLink(link); } catch { return ''; }
+}
+
 function mapEvent(e) {
   return {
     id: e.id,
@@ -405,6 +412,9 @@ function mapEvent(e) {
     start: e.start || '',
     end: e.end || '',
     location: e.location || '',
+    place: cleanPlace(e.place),
+    link: safeLink(e.link),
+    color: cleanColor(e.color),
     recurrence: e.recurrence || 'One-time',
     participants: Array.isArray(e.participants) ? e.participants : [],
     audienceGroupIds: Array.isArray(e.audienceGroupIds) ? e.audienceGroupIds : [],
@@ -601,7 +611,8 @@ export async function fetchEmployerData(orgId, uid) {
   const growthRecords = {};
   growthSnap.docs.forEach(d => { growthRecords[d.id] = mapGrowth(d.data()); });
   employees.forEach(emp => {
-    if (growthRecords[emp.id]) growthRecords[emp.id].adminCompensationNote = hrById[emp.id] || '';
+    growthRecords[emp.id] ||= mapGrowth({}); // people who joined with the workspace link have none yet
+    if (hrById[emp.id]) growthRecords[emp.id].adminCompensationNote = hrById[emp.id] || '';
   });
 
   const spacesRaw = spaceSnap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1075,7 +1086,8 @@ export async function logActivity(state, entry) {
 
 export async function createNotification(state, payload) {
   const { orgId, uid, role } = ctx(state);
-  if (role === 'employee') return null; // rules: employer-authored only
+  // Employers write notices. Employees can only tell someone that they were mentioned in a chat (see firestore.rules).
+  if (role === 'employee' && !(payload.category === 'Mention' && payload.route === 'chatroom')) return null;
   const visibleTo = payload.audience === 'employee' ? 'employee' : payload.audience === 'employer' ? 'employer' : 'all';
   if (visibleTo === 'employee' && !payload.recipientEmployeeId) return null;
   const category = String(payload.category || 'Update').trim().slice(0, 40) || 'Update';
@@ -1135,7 +1147,7 @@ const USER_PROFILE_KEYS = [
   'firstName', 'lastName', 'displayName', 'username', 'photoURL', 'field', 'teamSize',
   'roleTitle', 'organizationName', 'birthDate', 'gender', 'nationality', 'city',
   'professionalTitle', 'professionalField', 'skills', 'certifications',
-  'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
+  'educationLevel', 'school', 'degree', 'fieldOfStudy', 'specialization', 'studyStart', 'studyEnd', 'interests'
 ];
 
 /**
@@ -1221,14 +1233,22 @@ export async function updateOrganization(state, patch) {
   await updateDoc(ref(orgId), data);
 }
 
-export async function saveOrgSettings(state, { kpiConfig, notifPrefs, phaseMonths }) {
+export async function saveOrgSettings(state, { kpiConfig, notifPrefs, phaseMonths, locations }) {
   await updateOrganization(state, {
     settings: {
       kpiConfig: { ...(kpiConfig || {}) },
       notifPrefs: { ...(notifPrefs || {}) },
-      phaseMonths: Math.max(1, Math.min(12, Number(phaseMonths ?? (state.organization && state.organization.phaseMonths)) || 3))
+      phaseMonths: Math.max(1, Math.min(12, Number(phaseMonths ?? (state.organization && state.organization.phaseMonths)) || 3)),
+      locations: plain(cleanLocations(locations ?? (state.organization && state.organization.locations)))
     }
   });
+}
+
+/** Saves the workspace's list of places (stores, offices) that events can use. */
+export async function saveLocations(state, locations) {
+  const list = cleanLocations(locations);
+  await saveOrgSettings(state, { kpiConfig: state.kpiConfig, notifPrefs: state.notifPrefs, locations: list });
+  return list;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1258,6 +1278,56 @@ export async function createDepartment(state, { name, description }) {
   batch.update(ref(orgId), { departments: [...existing, cleanName], updatedAt: serverTimestamp() });
   await batch.commit();
   return { id, name: cleanName, description: descriptionText, createdBy: uid };
+}
+
+/**
+ * Changes a department's name and description. Everything that refers to a department does so by its name,
+ * so members, spaces, trainings, events and announcements move along.
+ */
+export async function updateDepartment(state, oldName, { name, description }) {
+  const { orgId, uid, role } = ctx(state);
+  requireAdmin(role, tr('Only workspace owners and admins can change departments.'));
+  const newName = String(name || '').trim().slice(0, 60);
+  if (!newName) throw new Error(tr('Department name is required.'));
+  const names = state.organization.departments || [];
+  if (names.some(other => other !== oldName && other.toLowerCase() === newName.toLowerCase())) {
+    throw new Error(tr('A department with that name already exists.'));
+  }
+  const text = String(description || '').trim().slice(0, 300);
+  const at = { updatedAt: serverTimestamp() };
+  const doc = (state.departments || []).find(d => d.name === oldName);
+  const swap = list => list.map(value => (value === oldName ? newName : value));
+  const writes = [];
+  if (newName !== oldName) {
+    const update = (path, data) => writes.push(batch => batch.update(ref(orgId, ...path), data));
+    update([], { departments: swap(names.includes(oldName) ? names : [...names, oldName]), ...at });
+    state.employees.filter(emp => emp.department === oldName).forEach(emp => update(['employees', emp.id], { department: newName, ...at }));
+    state.spaces.filter(space => space.accessKey === 'department' && space.accessValue === oldName).forEach(space => update(['spaces', space.id], { accessValue: newName, ...at }));
+    state.trainings.filter(trn => trn.department === oldName).forEach(trn => update(['trainings', trn.id], { department: newName, ...at }));
+    const addressed = item => (item.audienceDepartmentIds || []).includes(oldName);
+    state.events.filter(addressed).forEach(ev => update(['events', ev.id], { audienceDepartmentIds: swap(ev.audienceDepartmentIds), ...at }));
+    state.announcements.filter(addressed).forEach(ann => update(['spaces', ann.spaceId, 'announcements', ann.id], { audienceDepartmentIds: swap(ann.audienceDepartmentIds) }));
+  }
+  const id = doc ? doc.id : makeId('dept');
+  writes.push(batch => (doc
+    ? batch.update(ref(orgId, 'departments', id), { name: newName, description: text, ...at })
+    : batch.set(ref(orgId, 'departments', id), { name: newName, description: text, createdBy: uid, createdAt: serverTimestamp(), ...at })));
+  // Firestore takes up to 500 changes at once.
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = writeBatch(db());
+    writes.slice(i, i + 400).forEach(write => write(batch));
+    await batch.commit();
+  }
+  return { id, name: newName, description: text, createdBy: doc ? doc.createdBy : uid };
+}
+
+/** The tasks as they are now, for a page that was opened before someone assigned or finished one. */
+export async function fetchTasks(state) {
+  const { orgId, role, employeeId } = ctx(state);
+  if (!isEmployerRole(role) && !employeeId) return [];
+  const tasks = col(orgId, 'tasks');
+  const snap = await getDocs(isEmployerRole(role) ? tasks : query(tasks, where('assigneeId', '==', employeeId)));
+  return snap.docs.map(d => mapTask({ id: d.id, ...d.data() }));
 }
 
 export async function deleteDepartment(state, department) {
@@ -1657,33 +1727,46 @@ export async function pinMessage(state, channelId, messageId, pinned) {
 /* Calendar events                                                     */
 /* ------------------------------------------------------------------ */
 
-export async function createEvent(state, input) {
-  const { orgId, uid, role } = ctx(state);
-  requireEmployer(role, tr('Only workspace owners, admins or managers can create events.'));
+function eventData(input) {
   const title = String(input.title || '').trim().slice(0, 140);
   if (!title) throw new Error(tr('Event title is required.'));
-  const date = isISODate(input.date) ? input.date : todayISO();
   const start = String(input.start || '').trim() || '09:00';
   const end = String(input.end || '').trim() || '10:00';
   if (!(end > start)) throw new Error(tr('End time must be later than the start time.'));
-  const id = makeId('evt');
-  const data = {
+  const list = value => (Array.isArray(value) ? value.filter(Boolean) : []);
+  return {
     title,
     type: input.type || 'meeting',
-    date,
+    date: isISODate(input.date) ? input.date : todayISO(),
     start,
     end,
     location: String(input.location || '').slice(0, 160),
+    place: cleanPlace(input.place),
+    link: cleanLink(input.link),
+    color: cleanColor(input.color),
     recurrence: input.recurrence || 'One-time',
-    participants: Array.isArray(input.participants) ? input.participants.filter(Boolean) : [],
-    audienceGroupIds: Array.isArray(input.audienceGroupIds) ? input.audienceGroupIds.filter(Boolean) : [],
-    audienceDepartmentIds: Array.isArray(input.audienceDepartmentIds) ? input.audienceDepartmentIds.filter(Boolean) : [],
+    participants: list(input.participants),
+    audienceGroupIds: list(input.audienceGroupIds),
+    audienceDepartmentIds: list(input.audienceDepartmentIds),
     description: String(input.description || '').slice(0, 2000),
-    createdBy: uid,
-    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
+}
+
+export async function createEvent(state, input) {
+  const { orgId, uid, role } = ctx(state);
+  requireEmployer(role, tr('Only workspace owners, admins or managers can create events.'));
+  const id = makeId('evt');
+  const data = { ...eventData(input), createdBy: uid, createdAt: serverTimestamp() };
   await setDoc(ref(orgId, 'events', id), data);
+  return mapEvent({ id, ...data });
+}
+
+export async function updateEvent(state, id, input) {
+  const { orgId, role } = ctx(state);
+  requireEmployer(role, tr('Only workspace owners, admins or managers can change events.'));
+  const data = eventData(input);
+  await updateDoc(ref(orgId, 'events', id), data);
   return mapEvent({ id, ...data });
 }
 

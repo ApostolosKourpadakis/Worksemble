@@ -27,11 +27,13 @@ If step 3 fails, the retry button or the next login finishes the setup without c
 
 A team member (`employees/{employeeId}`) is a record that projects, tasks, trainings, groups and events point to. A user (`users/{uid}`) is a real person with a login. The membership (`members/{uid}`) connects the two through `employeeId`, so whoever is connected to a record gets everything already assigned to it.
 
-| | Personal invitation | Team code |
-| --- | --- | --- |
-| Made from | *Invite* next to a team member | *Team code* on the Members page |
-| Works for | One person, once, 14 days | Anyone who has it, 30 days |
-| Result | The person becomes that team member at once | A request; an owner or admin accepts it and chooses which team member it is, or adds a new one |
+| | Personal invitation | Workspace link, *Let people in at once* | Workspace link, *Ask me first* |
+| --- | --- | --- | --- |
+| Made from | *Invite* next to a team member | *Workspace link* on the Members page | *Workspace link* on the Members page |
+| Works for | One person, once, 14 days | Anyone who has it, 30 days | Anyone who has it, 30 days |
+| Result | The person becomes that team member at once | The person enters at once as a new employee with the department `Unassigned` | A request; an owner or admin accepts it and chooses which team member it is, or adds a new one |
+
+An open link (`invites/{code}.auto == true`) never gives more than the *Employee* role, and never a department or team, so it opens nothing that is limited to one. *New code* replaces a link that reached the wrong people; whoever already entered stays until their access is removed.
 
 - Only owners and admins make codes, accept requests, change permissions and remove access. A code can give *Employee* or *Manager*, never *Admin* or *Owner*.
 - A code works as a link (`#/join?code=...`) or typed in, either at sign-up (*Join a workspace*) or later in *Your workspaces*.
@@ -65,7 +67,7 @@ Three things are kept separate:
 | Name, username, email, date of birth, account type | `users/{uid}` |
 | Gender, nationality, city | `users/{uid}` |
 | Professional title, professional field, industry (stored as `field`) | `users/{uid}` |
-| Education level, degree, field of study, specialization, interests | `users/{uid}` |
+| Education level, school, degree, field of study, specialization, first and last year, interests | `users/{uid}` |
 | Picture, skills, certifications | `users/{uid}`, copied to `employees/{employeeId}` for colleagues |
 | Department | `employees/{employeeId}`. Employers can change their own; employees cannot, because it controls access to spaces |
 | Project role | `projects/{projectId}.memberRoles` |
@@ -84,6 +86,6 @@ A username is reserved by `usernames/{lowercase name}`. The rules accept a profi
 
 The rules are in `js/cloud/profile-model.ts`. A profile is complete when these 14 fields are filled in: first name, last name, username, date of birth, gender ("Prefer not to say" counts), picture, nationality, city, professional title, professional field, industry, at least one skill, education level and at least one interest. New accounts start at 29%.
 
-Degree, field of study, specialization and certifications do not count, because not everyone has them. Department and work records do not count, because the organization owns them.
+School, degree, field of study, specialization, years and certifications do not count, because not everyone has them. Department and work records do not count, because the organization owns them.
 
 The banner appears on the home page until the profile is complete. Dismissing it hides it for seven days on that device.

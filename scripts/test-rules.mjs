@@ -547,6 +547,59 @@ await test('the team code only lets people ask; an admin accepts', async () => {
   await assertSucceeds(accept('admin_uid', 'emp_asker'));
   await assertSucceeds(getDoc(doc(d, orgA('employees/emp_1'))));
 });
+await test('an open workspace link gives a new, plain employee record and nothing more', async () => {
+  const OPEN = 'KKKKLLLLMMMM';
+  await assertFails(makeInvite('manager_uid', OPEN, { kind: 'team', employeeId: null, name: '', auto: true }));
+  await assertFails(makeInvite('admin_uid', OPEN, { kind: 'team', employeeId: null, name: '', auto: true, role: 'manager' }));
+  await assertFails(makeInvite('admin_uid', OPEN, { employeeId: 'emp_free2', auto: true }));
+  await assertSucceeds(makeInvite('admin_uid', OPEN, { kind: 'team', employeeId: null, name: '', auto: true }));
+  const enter = (uid, code, { member = {}, employee = {}, employeeId = `emp_${uid}`, alone = '' } = {}) => {
+    const email = `${uid}@x.test`;
+    const d = db(uid, { email, email_verified: false });
+    const batch = writeBatch(d);
+    if (alone !== 'employee') batch.set(doc(d, orgA(`members/${uid}`)), { ...newMember(uid, email, 'employee', employeeId), inviteCode: code, ...member });
+    if (alone !== 'member') {
+      batch.set(doc(d, orgA(`employees/${employeeId}`)), { id: employeeId, name: 'New', initials: 'N', avatarTone: 'blue', title: '', department: 'Unassigned', team: '', phone: '', location: '',
+        roleLevel: 'Employee', status: 'Active', joined: '2026-01-01', email, authUid: uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...employee });
+    }
+    return batch.commit();
+  };
+  await assertFails(enter('link_uid', TEAM));                                        // this code only lets people ask
+  await assertFails(enter('link_uid', 'ZZZZZZZZZZZZ'));
+  await assertFails(enter('link_uid', OPEN, { member: { role: 'manager' } }));
+  await assertFails(enter('link_uid', OPEN, { member: { email: 'ceo@a.test' } }));
+  await assertFails(enter('link_uid', OPEN, { employee: { department: 'Operations' } }));
+  await assertFails(enter('link_uid', OPEN, { employee: { team: 'Hub' } }));
+  await assertFails(enter('link_uid', OPEN, { employee: { roleLevel: 'Manager' } }));
+  await assertFails(enter('link_uid', OPEN, { employee: { authUid: 'someone' } }));
+  await assertFails(enter('link_uid', OPEN, { employeeId: 'emp_free2' }));           // not someone else's record
+  await assertFails(enter('link_uid', OPEN, { alone: 'member' }));
+  await assertFails(enter('link_uid', OPEN, { alone: 'employee' }));
+  await assertFails(enter('disabled_uid', OPEN));
+  await assertSucceeds(enter('link_uid', OPEN));
+  await assertSucceeds(enter('link2_uid', OPEN));                                    // the link stays open
+  await assertFails(deleteDoc(doc(db('link_uid'), orgA(`invites/${OPEN}`))));
+  await testEnv.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), orgA(`invites/${OPEN}`)), { expiresAt: new Date(Date.now() - day) }));
+  await assertFails(enter('link3_uid', OPEN));
+});
+await test('employees tell only colleagues in the same chat that they were mentioned', async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    const at = { name: 'c', isOrgWide: false, createdAt: new Date() };
+    await setDoc(doc(ctx.firestore(), orgA('channels/chan_mention')), { ...at, memberEmployeeIds: ['emp_1', 'emp_2'] });
+    await setDoc(doc(ctx.firestore(), orgA('channels/chan_other')), { ...at, memberEmployeeIds: ['emp_2'] });
+  });
+  const tell = (more = {}, uid = 'emp_uid') => setDoc(doc(collection(db(uid), orgA('notifications'))), { category: 'Mention', title: 'Mention: E mentioned F', detail: 'Hi', route: 'chatroom', targetId: 'chan_mention',
+    visibleTo: 'employee', recipientEmployeeId: 'emp_2', createdAt: serverTimestamp(), createdBy: uid, ...more });
+  await assertSucceeds(tell());
+  await assertFails(tell({ category: 'Tasks' }));
+  await assertFails(tell({ route: 'workload' }));
+  await assertFails(tell({ visibleTo: 'all' }));
+  await assertFails(tell({ recipientEmployeeId: 'emp_free2' }));
+  await assertFails(tell({ targetId: 'chan_other' }));
+  await assertFails(tell({ targetId: null }));
+  await assertFails(tell({ createdBy: 'owner_uid' }));
+  await assertFails(tell({}, 'stranger_uid'));
+});
 await test('people can cancel their own request, not those of others', async () => {
   const d = db('asker2_uid', { email: 'asker2@x.test' });
   await assertSucceeds(setDoc(doc(d, orgA('joinRequests/asker2_uid')), { uid: 'asker2_uid', email: 'asker2@x.test', displayName: 'A', code: TEAM, createdAt: serverTimestamp() }));
@@ -999,6 +1052,14 @@ await test('profile pictures must be small images; employees change only their o
   await assertSucceeds(updateDoc(doc(d, orgA('employees/emp_1')), { photoURL: photo }));
   await assertFails(updateDoc(doc(d, orgA('employees/emp_2')), { photoURL: photo }));
   await assertFails(updateDoc(doc(d, orgA('employees/emp_1')), { department: 'Retail' }));
+});
+
+await test('education details are short texts', async () => {
+  const d = db('emp_uid');
+  await assertSucceeds(updateDoc(doc(d, 'users/emp_uid'), { school: 'University of Athens', studyStart: '2015', studyEnd: '2019' }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { school: 'x'.repeat(121) }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { studyStart: 2015 }));
+  await assertFails(updateDoc(doc(d, 'users/emp_uid'), { studyEnd: '20199' }));
 });
 
 console.log('\nCollection-group discovery');

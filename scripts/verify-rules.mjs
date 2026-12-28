@@ -154,7 +154,7 @@ check('guards', 'member deletes: owner deletes anyone else; admin only manager/e
 /* Employees */
 const empBlock = findBlock(orgBlocks, 'employees/{employeeId}');
 const empUpdate = empBlock?.body.split('allow update:')[1]?.split('allow delete:')[0] || '';
-check('employees', 'employees: create/delete restricted to admins (plus the founding owner record at sign-up)', Boolean(empBlock) && /allow\s+create:\s*if\s+\(isAdmin\(orgId\)\s*\|\|\s*isFoundingOwnerRecord\(orgId,\s*employeeId\)\)/.test(empBlock.body)
+check('employees', 'employees: create/delete restricted to admins (plus the founding owner and people entering through an open link)', Boolean(empBlock) && /allow\s+create:\s*if\s+\(isAdmin\(orgId\)\s*\|\|\s*isFoundingOwnerRecord\(orgId,\s*employeeId\)\s*\|\|\s*bringsEmployeeRecord\(orgId,\s*employeeId\)\)/.test(empBlock.body)
   && /function\s+isFoundingOwnerRecord[\s\S]*?!exists\(orgRef\(orgId\)\)[\s\S]*?createdBy\s*==\s*request\.auth\.uid[\s\S]*?role\s*==\s*'owner'/.test(firestoreRules)
   && /allow\s+delete:\s*if\s+isAdmin\(orgId\)/.test(empBlock.body));
 check('employees', 'employees: self-service update limited to contact details, picture, skills and certifications', Boolean(empBlock) && /isMyEmployee\(orgId,\s*employeeId\)[\s\S]*?hasOnly\(\[\s*'phone',\s*'location',\s*'avatarTone',\s*'photoURL',\s*'skills',\s*'certifications',\s*'updatedAt'\s*\]\)/.test(empBlock.body));
@@ -246,8 +246,9 @@ check('tasks', 'tasks: only employers create, only admins delete', Boolean(tasks
 const ntfBlock = findBlock(orgBlocks, 'notifications/{notificationId}');
 const ntfOwn = ntfBlock ? ntfBlock.body.split('match /reads/')[0] : '';
 check('notifications', 'notifications: employee visibility limited to all / targeted recipient', Boolean(ntfBlock) && /resource\.data\.visibleTo\s*==\s*'all'/.test(ntfOwn) && /resource\.data\.visibleTo\s*==\s*'employee'[\s\S]*?resource\.data\.recipientEmployeeId\s*==\s*myEmpId\(orgId\)/.test(ntfOwn));
-check('notifications', 'notifications: created by employers only, attributed to the caller at server time', Boolean(ntfBlock)
-  && /allow\s+create:\s*if\s+isEmployer\(orgId\)/.test(ntfOwn) && /createdBy\s*==\s*request\.auth\.uid/.test(ntfOwn) && /createdAt\s*==\s*request\.time/.test(ntfOwn));
+check('notifications', 'notifications: created by employers, or by employees for a mention in their chat; attributed to the caller at server time', Boolean(ntfBlock)
+  && /allow\s+create:\s*if\s+\(isEmployer\(orgId\)\s*\|\|\s*isChatMention\(orgId\)\)/.test(ntfOwn)
+  && /function\s+isChatMention[\s\S]*?category\s*==\s*'Mention'[\s\S]*?visibleTo\s*==\s*'employee'[\s\S]*?canAccessChannel\(orgId,\s*d\.targetId\)/.test(firestoreRules) && /createdBy\s*==\s*request\.auth\.uid/.test(ntfOwn) && /createdAt\s*==\s*request\.time/.test(ntfOwn));
 check('notifications', 'notifications: immutable and not client-deletable', Boolean(ntfBlock) && /allow\s+update,\s*delete:\s*if\s+false\s*;/.test(ntfOwn));
 const readsBlock = ntfBlock ? findBlock(matchBlocks(ntfBlock.body), 'reads/{uid}') : null;
 check('notifications', 'notifications/reads: self-only markers with readAt == request.time', Boolean(readsBlock) && /allow\s+create,\s*update:\s*if\s+isSelf\(uid\)[\s\S]*?readAt\s*==\s*request\.time/.test(readsBlock.body));
@@ -258,6 +259,9 @@ check('invites', 'invites: only admins list and create them, nobody changes them
   && /allow\s+list:\s*if\s+isAdmin\(orgId\)\s*;/.test(invitesBlock.body)
   && /allow\s+create:\s*if\s+isAdmin\(orgId\)\s*&&\s*validInvite\(orgId,\s*code\)\s*;/.test(invitesBlock.body)
   && /allow\s+update:\s*if\s+false\s*;/.test(invitesBlock.body));
+check('invites', 'an open workspace link gives only the employee role and a new, unassigned record',
+  /let\s+link\s*=\s*isSelf\(uid\)[\s\S]*?role\s*==\s*'employee'[\s\S]*?kind\s*==\s*'team'[\s\S]*?get\('auto',\s*false\)\s*==\s*true[\s\S]*?expiresAt\s*>\s*request\.time[\s\S]*?!exists\(employeeRef/.test(firestoreRules)
+  && /function\s+bringsEmployeeRecord[\s\S]*?department\s*==\s*'Unassigned'[\s\S]*?team\s*==\s*''[\s\S]*?roleLevel\s*==\s*'Employee'/.test(firestoreRules));
 const codesBlock = findBlock(fsBlocks, 'inviteCodes/{code}');
 check('invites', 'inviteCodes: never listed or changed, created by admins only', Boolean(codesBlock)
   && /allow\s+list:\s*if\s+false\s*;/.test(codesBlock.body) && /allow\s+update:\s*if\s+false\s*;/.test(codesBlock.body)

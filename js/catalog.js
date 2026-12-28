@@ -86,14 +86,40 @@ window.Worksemble.Catalog = (() => {
   ];
 
   const EDUCATION_LEVELS = [
+    'Primary or lower secondary school',
     'High School',
+    'Vocational or technical training',
     'Some College',
     'Associate Degree',
     "Bachelor's Degree",
+    'Postgraduate Diploma',
     "Master's Degree",
+    'Professional Degree (law, medicine, pharmacy)',
     'Doctorate (PhD)',
+    'Postdoctoral research',
     'Professional Certificate',
     'Other'
+  ];
+
+  // Suggestions, as on professional networks: people can also type their own.
+  const DEGREES = [
+    'High School Diploma', 'Vocational Training Diploma', 'Associate of Arts (AA)', 'Associate of Science (AS)',
+    'Bachelor of Arts (BA)', 'Bachelor of Science (BSc)', 'Bachelor of Business Administration (BBA)', 'Bachelor of Engineering (BEng)',
+    'Bachelor of Fine Arts (BFA)', 'Bachelor of Education (BEd)', 'Bachelor of Laws (LLB)', 'Bachelor of Nursing (BN)', 'Bachelor of Architecture (BArch)',
+    'Integrated Master', 'Master of Arts (MA)', 'Master of Science (MSc)', 'Master of Business Administration (MBA)', 'Master of Engineering (MEng)',
+    'Master of Education (MEd)', 'Master of Laws (LLM)', 'Master of Fine Arts (MFA)', 'Master of Public Administration (MPA)', 'Master of Public Health (MPH)',
+    'Postgraduate Certificate', 'Doctor of Medicine (MD)', 'Doctor of Dental Surgery (DDS)', 'Doctor of Pharmacy (PharmD)', 'Doctor of Philosophy (PhD)',
+    'Doctor of Business Administration (DBA)', 'Professional Certification'
+  ];
+
+  const FIELDS_OF_STUDY = [
+    'Accounting & Finance', 'Agriculture', 'Architecture', 'Banking', 'Biology', 'Business Administration', 'Chemistry', 'Civil Engineering',
+    'Communication & Media', 'Computer Science', 'Culinary Arts', 'Cybersecurity', 'Data Science', 'Economics', 'Education & Teaching',
+    'Electrical Engineering', 'Environmental Science', 'Fashion Design', 'Fine Arts', 'Food Science', 'Graphic Design', 'Health & Safety', 'History',
+    'Hospitality Management', 'Human Resource Management', 'Industrial Design', 'Information Technology', 'International Relations', 'Journalism',
+    'Languages & Literature', 'Law', 'Logistics & Supply Chain', 'Marketing', 'Mathematics', 'Mechanical Engineering', 'Medicine', 'Music', 'Nursing',
+    'Nutrition & Dietetics', 'Pharmacy', 'Philosophy', 'Physics', 'Political Science', 'Project Management', 'Psychology', 'Public Administration',
+    'Retail Management', 'Shipping', 'Social Work', 'Sociology', 'Software Engineering', 'Sports Science', 'Statistics', 'Tourism'
   ];
 
   const MODULE_CATEGORIES = [
@@ -142,5 +168,5 @@ window.Worksemble.Catalog = (() => {
     'Custom'
   ];
 
-  return { SKILLS, GENDERS, NATIONALITIES, EDUCATION_LEVELS, MODULE_CATEGORIES, EVENT_TYPES, PROFESSIONAL_FIELDS };
+  return { SKILLS, GENDERS, NATIONALITIES, EDUCATION_LEVELS, DEGREES, FIELDS_OF_STUDY, MODULE_CATEGORIES, EVENT_TYPES, PROFESSIONAL_FIELDS };
 })();

@@ -1,10 +1,12 @@
 /* Worksemble Cloud Pages: real Admin Home, live profile/settings, honest placeholders.
  * Classic IIFE attached to window.Worksemble (loaded before app.js in main.js).
- * In cloud mode every number comes from Firestore (via state.cloud.dashboard);
+ * In cloud mode every number is counted from the workspace data that was read from Firestore;
  * in local demo mode Admin Home is computed from the labelled sample state.
  */
 import { USERNAME_HINT, profileCompletion } from './profile-model.ts';
 import { tr, trv, trs, languagePicker } from '../i18n/i18n.ts';
+import { locationsCard, whereText } from '../modules/event-view.ts';
+import { choiceField } from '../modules/suggest.ts';
 
 window.Worksemble = window.Worksemble || {};
 
@@ -190,7 +192,7 @@ window.Worksemble.CloudPages = (() => {
   }
 
   function displayDashboard(state) {
-    if (state.cloud && state.cloud.dashboard) return state.cloud.dashboard;
+    // Always counted from what is loaded now, so that a task just assigned is included at once.
     return buildDemoDashboard(state);
   }
 
@@ -404,7 +406,7 @@ window.Worksemble.CloudPages = (() => {
                 <span class="ah-event-date">${esc(fmtShort(ev.date))}</span>
                 <div class="ah-event-body">
                   <strong>${esc(ev.title)}</strong>
-                  <small>${esc([ev.start ? `${ev.start}${ev.end ? '–' + ev.end : ''}` : '', ev.location].filter(Boolean).join(' · ') || tr('All day'))}</small>
+                  <small>${esc([ev.start ? `${ev.start}${ev.end ? '–' + ev.end : ''}` : '', whereText(ev)].filter(Boolean).join(' · ') || tr('All day'))}</small>
                 </div>
               </div>
             `).join('')}
@@ -538,6 +540,10 @@ window.Worksemble.CloudPages = (() => {
         title: (state.trainings.find(t => t.id === id) || {}).title || tr('Archived training'),
         meta: record.completedAt ? fmtLong(record.completedAt) : tr('Completed')
       }));
+    const open = (state.tasks || [])
+      .filter(t => empId && t.assigneeId === empId && t.status !== 'done')
+      .sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)))
+      .map(t => ({ title: t.title, meta: t.deadline ? tr('Due {0}', Store.formatShortDate(t.deadline)) : '' }));
     const tasks = (state.tasks || [])
       .filter(t => empId && t.assigneeId === empId && t.status === 'done')
       .map(t => ({ title: t.title, meta: t.completedAt ? fmtLong(t.completedAt) : tr('Done') }));
@@ -554,6 +560,7 @@ window.Worksemble.CloudPages = (() => {
     return `
       <section class="card" id="profile-work-records">
         <div class="card-head"><div><h3>${tr('Work record')}</h3><p>${tr('Updated automatically from this workspace')}</p></div></div>
+        ${group(tr('My open tasks'), open, tr('No task is waiting for you.'))}
         ${group(tr('Project roles'), projects, tr('You are not on a project yet.'))}
         ${group(tr('Trainings completed'), trainings, tr('Completed trainings appear here.'))}
         ${group(tr('Tasks completed'), tasks, tr('Finished tasks appear here.'))}
@@ -565,7 +572,7 @@ window.Worksemble.CloudPages = (() => {
     if (!state.cloudMode) return '';
     const p = (state.cloud && state.cloud.profile) || {};
     const org = state.organization || {};
-    const dash = state.cloud.dashboard || null;
+    const dash = displayDashboard(state);
     const role = p.role || 'owner';
     const accountType = p.accountType || org.accountType || 'organization';
     const verified = !!p.emailVerified;
@@ -585,7 +592,7 @@ window.Worksemble.CloudPages = (() => {
         <div class="list-row"><span>${tr('Account type')}</span><strong>${esc(accountTypeLabel(accountType))}</strong></div>
         <div class="list-row"><span>${tr('Directory members')}</span><strong>${dash ? dash.team.total : (state.employees || []).length}</strong></div>
         <div class="list-row"><span>${tr('Training completion')}</span><strong>${dash ? `${dash.training.pct}%` : '—'}</strong></div>
-        <div class="list-row"><span>${tr('Open tasks')}</span><strong>${dash ? dash.tasks.open : '—'}</strong></div>
+        <div class="list-row"><span>${isEmployee ? tr('My open tasks') : tr('Open tasks of the whole team')}</span><strong>${dash.tasks.open}</strong></div>
       </section>
     `;
 
@@ -648,6 +655,13 @@ window.Worksemble.CloudPages = (() => {
         </select>
       </div>
     `;
+    const choice = (id, name, label, list, placeholder) => `
+      <div class="field-block">
+        <label class="field-label" for="${id}">${label}</label>
+        ${choiceField({ id, list, value: p[name] || '', attrs: `name="${name}"`, placeholder })}
+      </div>
+    `;
+    const years = Array.from({ length: 70 }, (_, i) => String(new Date().getFullYear() + 7 - i));
     const section = (key, title, subtitle, body) => {
       const { done, total } = completion.sections[key];
       return `
@@ -732,16 +746,21 @@ window.Worksemble.CloudPages = (() => {
           ${window.Worksemble.UI.skillPills(Catalog.SKILLS, skillEntries.map(s => s.name))}
           <div class="field-block" style="margin-top:16px">
             <label class="field-label" for="prof-certs">${tr('Certifications (one per line)')}</label>
-            <textarea id="prof-certs" name="certifications" class="field" style="min-height:72px">${esc(certificationLines.join('\n'))}</textarea>
+            <textarea id="prof-certs" data-no-mentions name="certifications" class="field" style="min-height:72px">${esc(certificationLines.join('\n'))}</textarea>
           </div>
         `)}
 
         ${section('education', tr('Education'), tr('Your studies'), `
           <div class="grid-2">
-            ${select('prof-edu', 'educationLevel', tr('Highest education level'), Catalog.EDUCATION_LEVELS, p.educationLevel)}
-            ${input('prof-degree', 'degree', tr('Degree'))}
-            ${input('prof-study', 'fieldOfStudy', tr('Field of study'))}
-            ${input('prof-spec', 'specialization', tr('Specialization'))}
+            ${select('prof-edu', 'educationLevel', tr('Highest education level'), Catalog.EDUCATION_LEVELS.includes(p.educationLevel) || !p.educationLevel ? Catalog.EDUCATION_LEVELS : [p.educationLevel, ...Catalog.EDUCATION_LEVELS], p.educationLevel)}
+            ${input('prof-school', 'school', tr('School or university'), { placeholder: tr('e.g. University of Athens') })}
+            ${choice('prof-degree', 'degree', tr('Degree'), 'degrees', tr('e.g. Bachelor of Science (BSc)'))}
+            ${choice('prof-study', 'fieldOfStudy', tr('Field of study'), 'studies', tr('e.g. Business Administration'))}
+            ${input('prof-spec', 'specialization', tr('Specialization'), { placeholder: tr('e.g. Digital marketing') })}
+            <div class="field-row">
+              ${select('prof-study-start', 'studyStart', tr('First year'), years, p.studyStart)}
+              ${select('prof-study-end', 'studyEnd', tr('Last year (or expected)'), years, p.studyEnd)}
+            </div>
           </div>
         `)}
 
@@ -886,7 +905,9 @@ window.Worksemble.CloudPages = (() => {
         </div>
         <div class="filter-pills" style="margin-bottom:14px">
           ${depts.length
-            ? depts.map(d => `<span class="badge blue">${esc(d)}</span>`).join('')
+            ? depts.map(d => (canEditOrg
+              ? `<button type="button" class="badge blue" data-action="edit-department" data-name="${esc(d)}" title="${tr('Rename')}">${esc(d)} ${icon('edit', 11)}</button>`
+              : `<span class="badge blue">${esc(d)}</span>`)).join('')
             : `<span style="font-size:12.5px;color:var(--muted)">${tr('No departments saved yet.')}</span>`}
         </div>
         ${canEditOrg ? `
@@ -997,6 +1018,7 @@ window.Worksemble.CloudPages = (() => {
             ${departmentsCard}
             ${teamsCard}
           </div>
+          ${locationsCard(state)}
           ${phaseCard}
         </div>
 

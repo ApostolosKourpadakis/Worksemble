@@ -2,6 +2,8 @@
 import { tr } from '../i18n/i18n.ts';
 import { hasAnswer, isCorrect, shuffled } from './exercise-logic.ts';
 import type { Answer, Exercise } from './exercise-logic.ts';
+import { say } from './mentions.ts';
+import { optionLetter } from './paths.ts';
 import type { Step } from './paths.ts';
 
 /** What happened to a question in this sitting. It is not saved. */
@@ -50,7 +52,7 @@ function multiView(blk: Exercise, answer: Answer | undefined, checked: boolean, 
     <p class="exercise-hint">${tr('Select all that apply')}</p>
     ${(blk.options || []).map((option, i) => {
       const on = picked.includes(i);
-      return choice(blk, 'toggle', i, `<span class="exercise-box">${on ? icon('check', 13) : ''}</span><span class="grow">${esc(option)}</span>`, {
+      return choice(blk, 'toggle', i, `<span class="exercise-box">${on ? icon('check', 13) : ''}</span><span class="grow">${say(option)}</span>`, {
         cls: on ? (checked ? mark((blk.correct || []).includes(i)) : 'selected') : '', attrs: `role="checkbox" aria-checked="${on}"`, locked
       });
     }).join('')}`;
@@ -64,7 +66,7 @@ function matchView(blk: Exercise, answer: Answer | undefined, attempt: Attempt, 
     const paired = left >= 0 && picks[left] >= 0;
     const active = attempt.side === side && attempt.pick === i;
     const right = paired && pairs[picks[left]].right === pairs[left].right;
-    return choice(blk, side, i, `<span class="step-badge">${paired ? left + 1 : ''}</span><span class="grow">${esc(pairs[i][side])}</span>`, {
+    return choice(blk, side, i, `<span class="step-badge">${paired ? left + 1 : ''}</span><span class="grow">${say(pairs[i][side])}</span>`, {
       cls: active ? 'selected' : paired ? (checked ? mark(right) : 'paired') : '', attrs: `aria-pressed="${active || paired}"`, locked
     });
   };
@@ -83,10 +85,10 @@ function orderView(blk: Exercise, answer: Answer | undefined, checked: boolean, 
   return `
     <p class="exercise-hint">${tr('Tap the steps in the right order. Tap a placed step to take it back.')}</p>
     <div class="exercise-order">
-      ${placed.map((i, place) => choice(blk, 'unplace', i, `<span class="step-badge">${place + 1}</span><span class="grow">${esc(items[i])}</span>`, { cls: checked ? mark(items[i] === items[place]) : 'selected', locked })).join('')
+      ${placed.map((i, place) => choice(blk, 'unplace', i, `<span class="step-badge">${place + 1}</span><span class="grow">${say(items[i])}</span>`, { cls: checked ? mark(items[i] === items[place]) : 'selected', locked })).join('')
         || `<span class="exercise-empty">${tr('Your order appears here')}</span>`}
     </div>
-    ${left.map(i => choice(blk, 'place', i, `<span class="grow">${esc(items[i])}</span>`, { locked })).join('')}`;
+    ${left.map(i => choice(blk, 'place', i, `<span class="grow">${say(items[i])}</span>`, { locked })).join('')}`;
 }
 
 function typedView(blk: Exercise, answer: Answer | undefined, checked: boolean, right: boolean, locked: boolean) {
@@ -100,7 +102,7 @@ function solution(blk: Exercise): string {
     : blk.type === 'match' ? (blk.pairs || []).map(pair => `${pair.left} → ${pair.right}`)
       : blk.type === 'order' ? (blk.items || []).map((item, i) => `${i + 1}. ${item}`)
         : [(blk.answers || [])[0]];
-  return lines.map(line => `<div>${esc(line)}</div>`).join('');
+  return lines.map(line => `<div>${say(line)}</div>`).join('');
 }
 
 /** Tells people how they did. Also used by the single-answer quiz. */
@@ -110,7 +112,7 @@ export function feedback(blk: Exercise, right: boolean, attempt: Attempt = {}): 
       ${icon(right ? 'checkCircle' : 'rotate', 20)}
       <div class="grow">
         <strong>${right ? tr('Correct!') : attempt.leadsOn ? tr('Not quite. Continue to see what comes next, or try again.') : tr('Not quite. Have another try.')}</strong>
-        ${right && blk.explanation ? `<div>${esc(blk.explanation)}</div>` : ''}
+        ${right && blk.explanation ? `<div>${say(blk.explanation)}</div>` : ''}
         ${!right && attempt.shown ? `<div class="exercise-solution"><strong>${tr('The right answer')}</strong>${solution(blk)}</div>` : ''}
       </div>
       ${!right && !attempt.shown && (attempt.tries || 0) >= 2 ? `<button type="button" class="btn sm secondary" data-action="player-exercise" data-block="${esc(blk.id)}" data-does="show" data-key="${esc(blk.id)}-show">${tr('Show the answer')}</button>` : ''}
@@ -126,7 +128,7 @@ export function exerciseView(blk: Exercise, answer: Answer | undefined, attempt:
         : typedView(blk, answer, checked, right, locked);
   return `
     <div class="exercise" role="group" aria-label="${esc(blk.question || blk.title)}">
-      <p class="exercise-question">${esc(blk.question)}</p>
+      <p class="exercise-question">${say(blk.question)}</p>
       ${body}
       ${checked ? feedback(blk, right, attempt) : ''}
       ${attempt.hint && !checked ? `<p class="exercise-hint is-error" role="status">${tr('Finish your answer first.')}</p>` : ''}
@@ -182,8 +184,8 @@ export function answerExercise(blk: Exercise, answer: Answer | undefined, attemp
 const field = (label: string, control: string) => `<div class="field-block" style="margin-bottom:10px"><label class="field-label">${label}</label>${control}</div>`;
 const input = (idx: number, attrs: string, value: unknown, placeholder = '') =>
   `<input class="field" data-block-idx="${idx}" ${attrs} value="${esc(value || '')}" placeholder="${placeholder}" aria-label="${placeholder}">`;
-const lines = (idx: number, name: string, values: string[] | undefined) =>
-  `<textarea class="field" style="min-height:76px" data-block-idx="${idx}" data-block-field="${name}">${esc((values || []).join('\n'))}</textarea>`;
+const lines = (idx: number, name: string, values: string[] | undefined, example: string[] = []) =>
+  `<textarea class="field" style="min-height:76px" data-block-idx="${idx}" data-block-field="${name}" placeholder="${esc(example.join('\n'))}">${esc((values || []).join('\n'))}</textarea>`;
 
 export const removeRow = (idx: number, index: number, what: string, few: boolean) =>
   `<button type="button" class="icon-btn" data-action="builder-remove-row" data-idx="${idx}" data-row="${index}" title="${what}" aria-label="${what}" ${few ? 'disabled' : ''}>${icon('trash', 14)}</button>`;
@@ -193,15 +195,15 @@ export const explanationField = (blk: Exercise, idx: number) =>
   `<div style="margin-top:12px">${field(tr('Explanation (optional) — shown after the right answer'), input(idx, 'data-block-field="explanation" maxlength="500"', blk.explanation, tr('Why is this right?')))}</div>`;
 
 /** An If: every option with the steps it opens. `inside(option)` draws those steps. */
-export function choiceEditor(blk: Step, idx: number, types: { type: string; label: string }[], next: string, inside: (option: number) => string): string {
+export function choiceEditor(blk: Step, idx: number, types: { type: string; label: string }[], next: string, inside: (option: number) => string, example: Partial<Step>): string {
   const options = blk.options || [];
-  return field(tr('Question'), input(idx, 'data-block-field="question"', blk.question, tr('Question'))) + `
+  return field(tr('Question'), input(idx, 'data-block-field="question"', blk.question, esc(example.question))) + `
     <label class="field-label">${tr('Options (2 to 8). Each one opens its own steps')}</label>
     ${options.map((option, i) => `
       <section class="if-option" data-if-option="${i}" aria-label="${tr('Option {0}', i + 1)}">
         <div class="row">
-          <span class="path-if"><strong>${tr('If')}</strong></span>
-          ${input(idx, `data-block-opt="${i}"`, option, tr('Option {0}', i + 1))}
+          <span class="path-if"><span class="option-letter">${optionLetter(i)}</span><strong>${tr('If')}</strong></span>
+          ${input(idx, `data-block-opt="${i}"`, option, esc(example.options?.[i]) || tr('Option {0}', i + 1))}
           ${removeRow(idx, i, tr('Remove option {0}', i + 1), options.length <= 2)}
         </div>
         ${inside(i) || `<p class="path-tip">${tr('No steps yet: this option goes straight on.')}</p>`}
@@ -218,12 +220,13 @@ export function choiceEditor(blk: Step, idx: number, types: { type: string; labe
 export function exerciseEditor(blk: Exercise, idx: number): string {
   const options = blk.options || [];
   const pairs = blk.pairs || [];
+  const example = defaultExercise(blk.type) || {};
   const body = blk.type === 'multi' ? `
       <label class="field-label">${tr('Options (tick every right answer)')}</label>
       ${options.map((option, i) => `
         <div class="row" style="margin-bottom:7px">
           <input type="checkbox" ${(blk.correct || []).includes(i) ? 'checked' : ''} data-action="builder-multi-correct" data-idx="${idx}" data-opt="${i}" aria-label="${tr('Mark option {0} as correct', i + 1)}">
-          ${input(idx, `data-block-opt="${i}"`, option, tr('Option {0}', i + 1))}
+          ${input(idx, `data-block-opt="${i}"`, option, esc(example.options?.[i]) || tr('Option {0}', i + 1))}
           ${removeRow(idx, i, tr('Remove option {0}', i + 1), options.length <= 2)}
         </div>`).join('')}
       ${addRow(idx, options.length, tr('Add option'))}`
@@ -231,12 +234,12 @@ export function exerciseEditor(blk: Exercise, idx: number): string {
       <label class="field-label">${tr('Pairs (the right side is mixed up for employees)')}</label>
       ${pairs.map((pair, i) => `
         <div class="row" style="margin-bottom:7px">
-          ${input(idx, `data-pair="${i}" data-side="left"`, pair.left, tr('Item {0}', i + 1))}
-          ${input(idx, `data-pair="${i}" data-side="right"`, pair.right, tr('Partner {0}', i + 1))}
+          ${input(idx, `data-pair="${i}" data-side="left"`, pair.left, esc(example.pairs?.[i]?.left) || tr('Item {0}', i + 1))}
+          ${input(idx, `data-pair="${i}" data-side="right"`, pair.right, esc(example.pairs?.[i]?.right) || tr('Partner {0}', i + 1))}
           ${removeRow(idx, i, tr('Remove pair {0}', i + 1), pairs.length <= 2)}
         </div>`).join('')}
       ${addRow(idx, pairs.length, tr('Add pair'))}`
-      : blk.type === 'order' ? field(tr('Steps in the right order, one per line (mixed up for employees)'), lines(idx, 'itemsText', blk.items))
-        : field(tr('Accepted answers, one per line (capitals, accents and end punctuation are ignored)'), lines(idx, 'answersText', blk.answers));
-  return field(tr('Question'), input(idx, 'data-block-field="question"', blk.question, tr('Question'))) + body + explanationField(blk, idx);
+      : blk.type === 'order' ? field(tr('Steps in the right order, one per line (mixed up for employees)'), lines(idx, 'itemsText', blk.items, example.items))
+        : field(tr('Accepted answers, one per line (capitals, accents and end punctuation are ignored)'), lines(idx, 'answersText', blk.answers, example.answers));
+  return field(tr('Question'), input(idx, 'data-block-field="question"', blk.question, esc(example.question))) + body + explanationField(blk, idx);
 }

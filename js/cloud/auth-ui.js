@@ -23,7 +23,7 @@ import {
 } from './workspace.js';
 
 import { isUsernameAvailable, usernameTakenError } from './usernames.js';
-import { findInvite, joinWorkspace, linkCode } from './joining.ts';
+import { findInvite, joinWorkspace, linkCode, opensAtOnce } from './joining.ts';
 import { roleName } from './joining-view.ts';
 import {
   ACCOUNT_TYPES,
@@ -232,7 +232,7 @@ function joinFields(prefix, v, e, invite) {
         <div>
           <span class="auth-summary-label">${tr('You are joining')}</span>
           <strong>${esc(invite.orgName)}</strong>
-          <div class="auth-hint">${invite.kind === 'person' ? tr('As {0}', esc(invite.name)) : tr('An owner or admin has to accept you first.')}</div>
+          <div class="auth-hint">${invite.kind === 'person' ? tr('As {0}', esc(invite.name)) : invite.auto ? tr('You enter as soon as your account is ready.') : tr('An owner or admin has to accept you first.')}</div>
         </div>
         <span class="badge blue">${roleName(invite.role)}</span>
       </div>` : ''}
@@ -475,7 +475,7 @@ function renderSignupStep3() {
         <div class="auth-actions">
           <button type="button" class="btn secondary" data-action="auth-back" ${signup.busy || signup.createdUser ? 'disabled' : ''}>${icon('chevronLeft', 15)} ${tr('Back')}</button>
           <button type="submit" class="btn grow auth-submit" ${signup.busy ? 'disabled' : ''}>
-            ${signup.busy ? `${spinner()} ${tr('One moment…')}` : !invite ? tr('Check code') : invite.kind === 'person' ? tr('Create account and join') : tr('Create account and ask to join')}
+            ${signup.busy ? `${spinner()} ${tr('One moment…')}` : !invite ? tr('Check code') : opensAtOnce(invite) ? tr('Create account and join') : tr('Create account and ask to join')}
           </button>
         </div>
       </form>
@@ -540,7 +540,7 @@ function renderOnboarding() {
   const email = activeUser && activeUser.email ? activeUser.email : v.email;
   const action = profileOnly ? tr('Save profile')
     : !joining ? tr('Create workspace')
-      : !onboarding.invite ? tr('Check code') : onboarding.invite.kind === 'person' ? tr('Join workspace') : tr('Ask to join');
+      : !onboarding.invite ? tr('Check code') : opensAtOnce(onboarding.invite) ? tr('Join workspace') : tr('Ask to join');
   return `
     <div class="auth-head compact">
       <span class="auth-eyebrow">${tr('One last step')}</span>

@@ -1,15 +1,16 @@
 /* The builder's path fields and path map. */
 import { tr } from '../i18n/i18n.ts';
 import { isExercise } from './exercise-logic.ts';
-import { FINISH, afterChoice, asks, branchKeys, branching, hasPaths, isInside, pathTree, places, reachable } from './paths.ts';
+import { FINISH, afterChoice, asks, branchKeys, branching, hasPaths, isInside, pathTree, places, reachable, stepLabels } from './paths.ts';
 import type { Step, TreeItem } from './paths.ts';
+import { blockTone } from './blocks.ts';
 
 interface ScreenTools { esc(text: unknown): string; icon(name: string, size: number): string }
 const ui = () => (window as unknown as { Worksemble: { UI: ScreenTools } }).Worksemble.UI;
 const esc = (text: unknown) => ui().esc(text);
 const icon = (name: string, size: number) => ui().icon(name, size);
 
-const stepName = (blocks: Step[], i: number) => (i >= blocks.length ? tr('Finish') : `${i + 1}. ${blocks[i].title || ''}`);
+const stepName = (blocks: Step[], i: number) => (i >= blocks.length ? tr('Finish') : `${stepLabels(blocks)[i]}. ${blocks[i].title || ''}`);
 
 function answerName(blk: Step, key: string): string {
   if (isExercise(blk)) return key === 'right' ? tr('Right answer') : tr('Wrong answer');
@@ -92,7 +93,8 @@ export function pathMap(blocks: Step[]): string {
   if (!hasPaths(blocks)) {
     return blocks.length ? `<p class="path-tip">${icon('arrowRight', 14)} ${tr('Steps are shown in order. Add an “If” to give people 2 to 8 options, each with steps of its own.')}</p>` : '';
   }
-  const step = (i: number, cls = '') => `<button type="button" class="path-step ${cls}" data-action="builder-show-block" data-id="${esc(blocks[i].id)}"><span class="step-badge">${i + 1}</span><span>${esc(blocks[i].title)}</span></button>`;
+  const labels = stepLabels(blocks);
+  const step = (i: number, cls = '') => `<button type="button" class="path-step ${blockTone(blocks[i].type)} ${cls}" data-action="builder-show-block" data-id="${esc(blocks[i].id)}"><span class="step-badge">${labels[i]}</span><span>${esc(blocks[i].title)}</span></button>`;
   const items = (list: TreeItem[]): string => `<ul>${list.map(item => {
     if ('goto' in item) return `<li class="path-goto">${icon(item.goto >= blocks.length ? 'check' : 'arrowRight', 12)} ${item.goto >= blocks.length ? tr('Finish') : tr('Go to {0}', esc(stepName(blocks, item.goto)))}</li>`;
     const blk = blocks[item.index];

@@ -2,6 +2,8 @@
 import { tr, trv } from '../i18n/i18n.ts';
 import { accountBadge, accountButton, teamCodeButton } from '../cloud/joining-view.ts';
 
+import { say } from './mentions.ts';
+
 window.Worksemble = window.Worksemble || {};
 
 window.Worksemble.Team = (() => {
@@ -54,6 +56,7 @@ window.Worksemble.Team = (() => {
             ${canManage ? `
               <div class="row wrap">
                 <button type="button" class="btn sm secondary" data-action="manage-department" data-name="${esc(dept.name)}">${icon('personnel', 14)} ${tr('Manage members')}</button>
+                <button type="button" class="btn sm secondary" data-action="edit-department" data-name="${esc(dept.name)}">${icon('edit', 14)} ${tr('Rename')}</button>
                 ${dept.persisted && dept.members.length === 0 ? `<button type="button" class="btn sm danger" data-action="delete-department" data-id="${dept.id}" data-name="${esc(dept.name)}">${icon('trash', 14)} ${tr('Delete')}</button>` : ''}
               </div>
             ` : ''}
@@ -242,7 +245,7 @@ window.Worksemble.Team = (() => {
                     </td>
                     <td>${esc(trv(emp.title))}</td>
                     <td>
-                      <div>${esc(emp.department)}</div>
+                      <div>${esc(trv(emp.department))}</div>
                       <small style="color:var(--muted)">${esc(emp.team)}</small>
                     </td>
                     <td>${esc(emp.location)}</td>
@@ -392,7 +395,7 @@ window.Worksemble.Team = (() => {
                     <span>${esc(m.time)}${isPinned ? ` · ${tr('pinned')}` : ''}</span>
                   </div>
                   ${parent ? `<div style="font-size:11.5px;color:var(--muted);border-left:2px solid var(--border);padding-left:7px;margin-bottom:5px">↪ ${esc(parent.senderName)}: ${esc(parent.text.slice(0, 90))}</div>` : ''}
-                  <div>${esc(m.text)}</div>
+                  <div>${say(m.text)}</div>
                   ${m.attachment ? `<div class="badge yellow" style="margin-top:7px">${icon('link', 12)} ${esc(m.attachment)}</div>` : ''}
                   <div class="row wrap" style="gap:4px;margin-top:6px">
                     <button type="button" class="btn ghost sm" data-action="chat-reply" data-id="${m.id}">${icon('chatroom', 11)} ${tr('Reply')}</button>
@@ -418,7 +421,7 @@ window.Worksemble.Team = (() => {
             <button type="button" class="icon-btn" data-action="toggle-chat-attachment" title="${state.cloudMode ? tr('Attach a file-name reference (files are not uploaded on the Spark plan)') : tr('Attach demo file')}">
               ${icon('link', 16)}
             </button>
-            <input class="field" name="text" placeholder="${tr('Message {0}...', channel.kind === 'Team Channel' ? '#' + esc(channel.name) : esc(channel.name))}" required autocomplete="off">
+            <input class="field" name="text" data-mentions placeholder="${tr('Message {0}...', channel.kind === 'Team Channel' ? '#' + esc(channel.name) : esc(channel.name))}" required autocomplete="off">
             <button type="submit" class="btn">${icon('send', 14)} ${tr('Send')}</button>
           </form>
           ${state.ui.chatDraftAttachment ? `
@@ -526,7 +529,7 @@ window.Worksemble.Team = (() => {
                   <strong style="font-size:14.5px">${esc(ann.title)}</strong>
                   ${ann.pinned ? `<span class="badge yellow">${tr('Pinned')}</span>` : `<span class="badge">${Store.formatShortDate(ann.date)}</span>`}
                 </div>
-                <p style="margin:0 0 8px;font-size:13px;color:var(--ink-2)">${esc(ann.body)}</p>
+                <p style="margin:0 0 8px;font-size:13px;color:var(--ink-2)">${say(ann.body)}</p>
                 ${(ann.attachments || []).length ? `<div class="row wrap" style="gap:5px;margin-bottom:6px">${ann.attachments.map(a => `<span class="badge yellow">${icon('link', 11)} ${esc(a)}</span>`).join('')}</div>` : ''}
                 ${(ann.audienceGroupIds || []).length || (ann.audienceDepartmentIds || []).length ? `<div class="row wrap" style="gap:5px;margin-bottom:6px">${(ann.audienceGroupIds || []).map(gid => {
                   const g = (state.groups || []).find(x => x.id === gid);
@@ -549,7 +552,7 @@ window.Worksemble.Team = (() => {
               ${notes.map(nt => `
                 <div style="padding:13px;border:1px solid var(--border);border-radius:11px;background:var(--surface)">
                   <strong style="display:block;margin-bottom:5px;font-size:13.5px">${esc(nt.title)}</strong>
-                  <p style="margin:0 0 8px;font-size:12.5px;color:var(--ink-2)">${esc(nt.body)}</p>
+                  <p style="margin:0 0 8px;font-size:12.5px;color:var(--ink-2)">${say(nt.body)}</p>
                   <small style="color:var(--muted)">${esc(nt.author)} · ${Store.formatShortDate(nt.date)}</small>
                 </div>
               `).join('') || `<div class="empty-state"><strong>${tr('No board notes yet')}</strong></div>`}

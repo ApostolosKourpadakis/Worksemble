@@ -210,6 +210,9 @@ service cloud.firestore {
         && (!('educationLevel' in d) || (d.educationLevel is string && d.educationLevel.size() <= 120))
         && (!('degree' in d) || (d.degree is string && d.degree.size() <= 120))
         && (!('fieldOfStudy' in d) || (d.fieldOfStudy is string && d.fieldOfStudy.size() <= 120))
+        && (!('school' in d) || (d.school is string && d.school.size() <= 120))
+        && (!('studyStart' in d) || (d.studyStart is string && d.studyStart.size() <= 4))
+        && (!('studyEnd' in d) || (d.studyEnd is string && d.studyEnd.size() <= 4))
         && (!('specialization' in d) || (d.specialization is string && d.specialization.size() <= 120))
         && (!('interests' in d) || (d.interests is list && d.interests.size() <= 50));
     }
@@ -249,6 +252,19 @@ service cloud.firestore {
              || get(channelRef(orgId, channelId)).data.isOrgWide == true
              || (myEmpId(orgId) != null && myEmpId(orgId) in get(channelRef(orgId, channelId)).data.memberEmployeeIds)
            );
+    }
+
+    // Employees write one kind of notice: telling a colleague in the same chat that they were mentioned.
+    function isChatMention(orgId) {
+      let d = request.resource.data;
+      return isMember(orgId)
+        && d.category == 'Mention'
+        && d.route == 'chatroom'
+        && d.visibleTo == 'employee'
+        && d.get('targetId', null) is string
+        && canAccessChannel(orgId, d.targetId)
+        && (get(channelRef(orgId, d.targetId)).data.isOrgWide == true
+            || d.recipientEmployeeId in get(channelRef(orgId, d.targetId)).data.memberEmployeeIds);
     }
 
     /* --- Training completion (Spark mode) ------------------------------- */
@@ -340,7 +356,7 @@ service cloud.firestore {
     function validInvite(orgId, code) {
       let d = request.resource.data;
       return code.matches('^[A-Z2-9]{12}$')
-        && d.keys().hasOnly(['kind', 'orgName', 'role', 'employeeId', 'name', 'createdBy', 'createdAt', 'expiresAt'])
+        && d.keys().hasOnly(['kind', 'orgName', 'role', 'employeeId', 'name', 'auto', 'createdBy', 'createdAt', 'expiresAt'])
         && d.orgName == get(orgRef(orgId)).data.name
         && d.name is string && d.name.size() <= 120
         && d.createdBy == request.auth.uid
@@ -348,8 +364,8 @@ service cloud.firestore {
         && d.expiresAt is timestamp
         && d.expiresAt > request.time
         && d.expiresAt < request.time + duration.value(31, 'd')
-        && ((d.kind == 'team' && d.role == 'employee' && d.employeeId == null)
-            || (d.kind == 'person' && d.role in ['manager', 'employee']
+        && ((d.kind == 'team' && d.role == 'employee' && d.employeeId == null && d.get('auto', false) is bool)
+            || (d.kind == 'person' && d.get('auto', false) == false && d.role in ['manager', 'employee']
                 && get(employeeRef(orgId, d.employeeId)).data.get('authUid', null) == null));
     }
 
@@ -370,6 +386,27 @@ service cloud.firestore {
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.status == 'Active'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid', 'email', 'status', 'updatedAt']);
+    }
+
+    // Someone who used an open workspace link brings a new employee record of their own: always a plain
+    // employee, without a department or team, so that the link opens nothing that is limited to one.
+    function bringsEmployeeRecord(orgId, employeeId) {
+      let d = request.resource.data;
+      return signedIn()
+        && exists(orgRef(orgId))
+        && !exists(memberRef(orgId))
+        && existsAfter(memberRef(orgId))
+        && getAfter(memberRef(orgId)).data.get('inviteCode', null) is string
+        && getAfter(memberRef(orgId)).data.employeeId == employeeId
+        && d.keys().hasOnly(['id', 'name', 'initials', 'avatarTone', 'title', 'department', 'team', 'phone', 'location', 'roleLevel', 'status', 'joined',
+             'email', 'authUid', 'createdAt', 'updatedAt'])
+        && d.authUid == request.auth.uid
+        && d.email == request.auth.token.email
+        && d.status == 'Active'
+        && d.department == 'Unassigned'
+        && d.team == ''
+        && d.title == ''
+        && d.roleLevel == 'Employee';
     }
 
     /* --- Member management (Spark mode) -------------------------------- */
@@ -410,6 +447,17 @@ service cloud.firestore {
         && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('authUid', null) == null
         && getAfter(employeeRef(orgId, request.resource.data.employeeId)).data.authUid == uid;
 
+      // An open workspace link lets anyone who has it in at once, as a new employee.
+      let link = isSelf(uid)
+        && request.resource.data.get('inviteCode', null) is string
+        && request.resource.data.role == 'employee'
+        && request.resource.data.email == request.auth.token.email
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.kind == 'team'
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.get('auto', false) == true
+        && get(inviteRef(orgId, request.resource.data.inviteCode)).data.expiresAt > request.time
+        && !exists(employeeRef(orgId, request.resource.data.employeeId))
+        && getAfter(employeeRef(orgId, request.resource.data.employeeId)).data.authUid == uid;
+
       // A verified invitee claims their pending employee record.
       let claim = isSelf(uid)
         && hasVerifiedEmail()
@@ -422,7 +470,7 @@ service cloud.firestore {
         && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('invitedRole', null) == request.resource.data.role
         && get(employeeRef(orgId, request.resource.data.employeeId)).data.get('inviteStatus', null) == 'pending';
 
-      return base && (bootstrap || staff || code || claim);
+      return base && (bootstrap || staff || code || link || claim);
     }
 
     // Sign-up writes the organization, owner membership and owner directory record in one
@@ -476,7 +524,7 @@ service cloud.firestore {
              'teamSize', 'roleTitle', 'organizationName', 'memberships', 'pendingJoin', 'createdAt', 'updatedAt',
              'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
              'professionalTitle', 'professionalField', 'skills', 'certifications',
-             'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
+             'educationLevel', 'school', 'degree', 'fieldOfStudy', 'specialization', 'studyStart', 'studyEnd', 'interests'
            ])
         && request.resource.data.keys().hasAll(['email', 'createdAt', 'firstName', 'lastName', 'username', 'usernameLower', 'birthDate', 'accountType'])
         && request.resource.data.email == request.auth.token.email
@@ -494,7 +542,7 @@ service cloud.firestore {
              'organizationName', 'memberships', 'pendingJoin', 'updatedAt',
              'firstName', 'lastName', 'birthDate', 'gender', 'nationality', 'city',
              'professionalTitle', 'professionalField', 'skills', 'certifications',
-             'educationLevel', 'degree', 'fieldOfStudy', 'specialization', 'interests'
+             'educationLevel', 'school', 'degree', 'fieldOfStudy', 'specialization', 'studyStart', 'studyEnd', 'interests'
            ])
         && request.resource.data.email == resource.data.email
         && usernameUnchangedOrClaimed()
@@ -582,7 +630,7 @@ service cloud.firestore {
 
         allow list: if isMember(orgId);
 
-        allow create: if (isAdmin(orgId) || isFoundingOwnerRecord(orgId, employeeId))
+        allow create: if (isAdmin(orgId) || isFoundingOwnerRecord(orgId, employeeId) || bringsEmployeeRecord(orgId, employeeId))
           && request.resource.data.keys().hasAll(['name', 'title', 'department', 'team', 'roleLevel', 'status', 'email'])
           && (request.resource.data.get('authUid', null) == null
               || getAfter(/databases/$(database)/documents/organizations/$(orgId)/members/$(request.resource.data.authUid)).data.employeeId == employeeId)
@@ -1020,7 +1068,7 @@ service cloud.firestore {
                    && resource.data.recipientEmployeeId == myEmpId(orgId))
              ));
 
-        allow create: if isEmployer(orgId)
+        allow create: if (isEmployer(orgId) || isChatMention(orgId))
           && request.resource.data.keys().hasAll(['category', 'title', 'detail', 'route', 'visibleTo', 'createdAt', 'createdBy'])
           && request.resource.data.keys().hasOnly(['category', 'title', 'detail', 'route', 'targetId', 'visibleTo', 'recipientEmployeeId', 'createdAt', 'createdBy'])
           && request.resource.data.createdBy == request.auth.uid
@@ -1058,7 +1106,7 @@ service cloud.firestore {
         allow list: if isAdmin(orgId);
         allow create: if isAdmin(orgId) && validInvite(orgId, code);
         allow update: if false;
-        allow delete: if isAdmin(orgId) || (signedIn() && usesInvite(orgId, code));
+        allow delete: if isAdmin(orgId) || (signedIn() && resource.data.kind == 'person' && usesInvite(orgId, code));
       }
 
       /* --- People who used the team code and wait for an owner/admin -------- */

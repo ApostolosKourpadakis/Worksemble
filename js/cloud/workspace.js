@@ -23,6 +23,7 @@ import { requireFirebase } from './firebase.js';
 import { reserveUsername, commitWithUsername } from './usernames.js';
 import { isValidUsername } from './profile-model.ts';
 import { fetchEmployerData, fetchEmployeeData, saveGrowth } from './data.js';
+import { cleanLocations } from '../modules/places.ts';
 import { fetchAccess, findPending, rememberWorkspace, rememberedWorkspace } from './joining.ts';
 import { stageProfile, withMembership } from './registration.js';
 import { tr, locale } from '../i18n/i18n.ts';
@@ -350,125 +351,6 @@ export async function resolveSession(user) {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Live Admin Home data (employer roles only)                          */
-/* ------------------------------------------------------------------ */
-
-function sortByDateDesc(items) {
-  return [...items].sort((a, b) => {
-    const ad = a.date || '';
-    const bd = b.date || '';
-    if (ad !== bd) return bd.localeCompare(ad);
-    const at = a.createdAtDate ? a.createdAtDate.getTime() : 0;
-    const bt = b.createdAtDate ? b.createdAtDate.getTime() : 0;
-    return bt - at;
-  });
-}
-
-function sortByTimestampDesc(items) {
-  return [...items].sort((a, b) => {
-    const at = a.createdAtDate ? a.createdAtDate.getTime() : 0;
-    const bt = b.createdAtDate ? b.createdAtDate.getTime() : 0;
-    return bt - at;
-  });
-}
-
-function buildDashboard(org, data) {
-  const today = toISODate();
-  const employees = data.employees || [];
-  const members = data.members || [];
-  const trainings = data.trainings || [];
-  const trainingProgress = data.trainingProgress || {};
-  const tasks = data.tasks || [];
-  const rawEvents = data.events || [];
-  const notifications = data.notifications || [];
-  const activityLog = data.activityLog || [];
-
-  const teamTotal = employees.length;
-  const activeCount = employees.filter(e => String(e.status).toLowerCase() === 'active').length;
-  const pendingCount = employees.filter(e => ['invited', 'onboarding'].includes(String(e.status).toLowerCase())).length;
-
-  const publishedList = trainings.filter(t => t.status === 'published');
-  const publishedTrainings = publishedList.length;
-  const draftTrainings = trainings.filter(t => t.status === 'draft').length;
-
-  // Completion is counted from real per-employee module progress for published assignments.
-  let trainingCompleted = 0;
-  let trainingAssigned = 0;
-  for (const emp of employees) {
-    const map = trainingProgress[emp.id] || {};
-    for (const trn of publishedList) {
-      const assignedTo = Array.isArray(trn.assignedTo) ? trn.assignedTo : [];
-      if (!assignedTo.includes(emp.id) && !assignedTo.includes('all')) continue;
-      trainingAssigned += 1;
-      if (map[trn.id] && map[trn.id].completed) trainingCompleted += 1;
-    }
-  }
-  const trainingPct = trainingAssigned > 0 ? Math.round((trainingCompleted / trainingAssigned) * 100) : 0;
-
-  const taskTotal = tasks.length;
-  const taskDone = tasks.filter(t => ['done', 'completed'].includes(String(t.status).toLowerCase())).length;
-  const taskOpen = taskTotal - taskDone;
-  const taskPct = taskTotal > 0 ? Math.round((taskDone / taskTotal) * 100) : 0;
-
-  const upcoming = rawEvents
-    .filter(e => e.date && e.date >= today)
-    .sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
-  const nextEvent = upcoming[0] || null;
-
-  const deptCounts = new Map();
-  for (const emp of employees) {
-    const dept = emp.department || 'Unassigned';
-    deptCounts.set(dept, (deptCounts.get(dept) || 0) + 1);
-  }
-  const departments = [...deptCounts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  const maxDept = departments.reduce((m, d) => Math.max(m, d.count), 0) || 1;
-  const deptBreakdown = departments.map(d => ({
-    ...d,
-    width: Math.round((d.count / maxDept) * 100),
-    pct: teamTotal ? Math.round((d.count / teamTotal) * 100) : 0
-  }));
-
-  const employeeName = new Map(employees.map(e => [e.id, e.name]));
-  const recentActivity = sortByDateDesc(activityLog).slice(0, 5).map(a => ({
-    id: a.id,
-    type: a.type,
-    text: a.text,
-    date: a.date,
-    empName: a.empId ? (employeeName.get(a.empId) || null) : null
-  }));
-
-  const recentNotifications = sortByTimestampDesc(notifications).slice(0, 4).map(n => ({
-    id: n.id,
-    category: n.category,
-    title: n.title,
-    detail: n.detail,
-    time: n.time || '',
-    createdAt: n.createdAtDate ? n.createdAtDate.toISOString() : null
-  }));
-
-  return {
-    generatedForDate: today,
-    team: { total: teamTotal, active: activeCount, pending: pendingCount, memberships: members.length },
-    training: {
-      completed: trainingCompleted,
-      assigned: trainingAssigned,
-      pct: trainingPct,
-      published: publishedTrainings,
-      drafts: draftTrainings,
-      total: trainings.length
-    },
-    tasks: { total: taskTotal, open: taskOpen, done: taskDone, pct: taskPct },
-    events: { upcomingCount: upcoming.length, next: nextEvent, upcoming: upcoming.slice(0, 3) },
-    departments: deptBreakdown,
-    recentActivity,
-    recentNotifications,
-    totalMembers: members.length
-  };
-}
-
 function buildCloudState(user, session, data) {
   const { membership, org, userProfile } = session;
   const orgName = (org && org.name) || (userProfile && userProfile.organizationName) || 'My Workspace';
@@ -516,6 +398,7 @@ function buildCloudState(user, session, data) {
       createdAt: org && org.createdAt && timestampToDate(org.createdAt) ? timestampToDate(org.createdAt).toISOString() : '',
       departments,
       teams,
+      locations: cleanLocations(settings.locations),
       // Describes the workspace; the person's own account type is cloud.profile.accountType.
       accountType: (org && org.accountType) || accountType,
       teamSize
@@ -605,11 +488,13 @@ function buildCloudState(user, session, data) {
         degree: (userProfile && userProfile.degree) || '',
         fieldOfStudy: (userProfile && userProfile.fieldOfStudy) || '',
         specialization: (userProfile && userProfile.specialization) || '',
+        school: (userProfile && userProfile.school) || '',
+        studyStart: (userProfile && userProfile.studyStart) || '',
+        studyEnd: (userProfile && userProfile.studyEnd) || '',
         interests: Array.isArray(userProfile && userProfile.interests) ? userProfile.interests : []
       },
       loadedAt: new Date().toISOString(),
-      members: cloudMembers,
-      dashboard: data ? buildDashboard(org || {}, data) : null
+      members: cloudMembers
     }
   };
 

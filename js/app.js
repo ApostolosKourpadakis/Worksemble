@@ -1,5 +1,11 @@
 /* Worksemble Main Application Controller */
 import { hasAnswer, isExercise } from './modules/exercise-logic.ts';
+import { emptyStep } from './modules/blocks.ts';
+import { readEvent, readLocation } from './modules/event-view.ts';
+import { showMaps } from './modules/map.ts';
+import { mentioned } from './modules/mentions.ts';
+import { newMeetingLink } from './modules/places.ts';
+import { provideChoices } from './modules/suggest.ts';
 import { ROUTED, afterChoice, arrange, completion, copyModules, dropOption, duplicateStep, endedOption, isInside, moveStep, nextStep, optionDone, removeStep, trainingProblem, walk } from './modules/paths.ts';
 import { answerExercise } from './modules/exercises.ts';
 import { refreshPaths } from './modules/path-view.ts';
@@ -36,6 +42,7 @@ import {
   createSpaceFolder,
   deleteSpaceFolder,
   createDepartment,
+  updateDepartment,
   deleteDepartment,
   setDepartmentMembers,
   createGroup,
@@ -52,6 +59,9 @@ import {
   deleteMessage,
   pinMessage,
   createEvent,
+  updateEvent,
+  saveLocations,
+  fetchTasks,
   deleteEvent,
   createTask,
   advanceTask
@@ -552,6 +562,132 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       });
   }
 
+  /**
+   * Tells people that someone mentioned them. `before` is the earlier version of the text, so that nobody is told twice;
+   * `canSee` leaves out people who cannot open what they are mentioned in.
+   */
+  async function notifyMentions(state, text, { detail, route, targetId, before = '', canSee = () => true }) {
+    const told = new Set(mentioned(before, state.employees).map(person => person.id));
+    const me = state.cloudMode ? myEmployeeId() : state.role === 'employee' ? state.activeEmployeeId : null;
+    const sender = state.role === 'employee' ? Store.getActiveEmployee() : state.adminProfile;
+    const people = mentioned(text, state.employees)
+      .filter(person => person.id !== me && person.status !== 'Inactive' && !told.has(person.id) && canSee(person)).slice(0, 20);
+    await Promise.all(people.map(async person => {
+      const notice = {
+        category: 'Mention', title: `Mention: ${(sender && sender.name) || 'Someone'} mentioned ${person.name}`, detail: String(detail || '').slice(0, 300),
+        route, targetId, audience: 'employee', recipientEmployeeId: person.id
+      };
+      if (!state.cloudMode) Store.addNotification(notice);
+      // An employee must not see the notice that was made for a colleague.
+      else if (state.role === 'employee') await createNotification(state, notice).catch(err => console.warn('[Worksemble] Mention skipped:', err));
+      else await safeNotify(state, notice);
+    }));
+  }
+  const inSpace = space => person => !space || !space.accessKey || space.accessKey === 'all'
+    || (space.accessKey === 'department' && person.department === space.accessValue)
+    || (space.accessKey === 'team' && person.team === space.accessValue);
+  const inEvent = (state, ev) => person => window.Worksemble.Schedule.eventIncludesEmployee(state, ev, person.id);
+
+  function chatMentions(state, channelId, text) {
+    const channel = state.channels.find(other => other.id === channelId);
+    const inChannel = person => !!channel && (channel.isOrgWide || (channel.memberEmployeeIds || channel.members || []).some(id => id === person.id || id === 'all'));
+    return notifyMentions(state, text, { detail: text, route: 'chatroom', targetId: channelId, canSee: inChannel });
+  }
+
+  /** Shows what is wrong inside the window, because drawing it again would empty the form. */
+  function formError(form, message) {
+    const line = form.querySelector('[data-form-error]');
+    line.textContent = message;
+    line.hidden = !message;
+    if (message) line.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Saves a form that must survive an error. `task` returns the message for people. */
+  async function submitKept(form, task) {
+    if (form.dataset.busy) return;
+    form.dataset.busy = '1';
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    formError(form, '');
+    try {
+      const message = await task();
+      Store.getState().modal = null;
+      Store.save();
+      showToast(message);
+    } catch (err) {
+      console.warn('[Worksemble] Not saved:', err);
+      formError(form, describeCloudError(err));
+    } finally {
+      delete form.dataset.busy;
+      button.disabled = false;
+    }
+  }
+
+  async function storeLocations(state, list) {
+    state.organization.locations = state.cloudMode ? await saveLocations(state, list) : list;
+  }
+
+  function submitEvent(state, form) {
+    return submitKept(form, async () => {
+      const { input, keep } = readEvent(state, form);
+      const old = state.events.find(ev => ev.id === form.dataset.id);
+      if (keep) {
+        input.place.id = Store.uid('loc');
+        await storeLocations(state, [...(state.organization.locations || []), input.place]);
+      }
+      let ev;
+      if (state.cloudMode) ev = old ? await updateEvent(state, old.id, input) : await createEvent(state, input);
+      else ev = { ...input, id: old ? old.id : Store.uid('evt') };
+      state.events = old ? state.events.map(other => (other.id === old.id ? ev : other)) : [...state.events, ev];
+      const notice = {
+        category: 'Schedule',
+        title: old ? `Event changed: ${ev.title}` : `New Event: ${ev.title}`,
+        detail: `${Store.formatShortDate(ev.date, 'en-US')} at ${ev.start} (${ev.location || (ev.link ? 'Online' : 'No location')}).`,
+        route: 'calendar', targetId: ev.id, audience: 'all'
+      };
+      if (state.cloudMode) await safeNotify(state, notice);
+      else Store.addNotification(notice);
+      await notifyMentions(state, ev.description, { before: old && old.description, detail: ev.title, route: 'calendar', targetId: ev.id, canSee: inEvent(state, ev) });
+      return old ? tr('Event changed. Participants were notified.') : tr('Event added to Calendar & participants notified!');
+    });
+  }
+
+  function submitLocation(state, form) {
+    return submitKept(form, async () => {
+      const place = { ...readLocation(form), id: form.dataset.id || Store.uid('loc') };
+      const saved = state.organization.locations || [];
+      await storeLocations(state, form.dataset.id ? saved.map(other => (other.id === place.id ? place : other)) : [...saved, place]);
+      return tr('Location saved.');
+    });
+  }
+
+  /** Repeats what updateDepartment saved, in the data on screen. */
+  function renameDepartment(state, oldName, dept) {
+    const swap = list => (list || []).map(name => (name === oldName ? dept.name : name));
+    const names = state.organization.departments || [];
+    state.organization.departments = swap(names.includes(oldName) ? names : [...names, oldName]);
+    state.departments = [...(state.departments || []).filter(d => d.name !== oldName), dept];
+    [state.adminProfile, ...state.employees, ...state.trainings].forEach(item => { if (item && item.department === oldName) item.department = dept.name; });
+    [...state.events, ...state.announcements].forEach(item => { if (item.audienceDepartmentIds) item.audienceDepartmentIds = swap(item.audienceDepartmentIds); });
+    state.spaces.forEach(space => {
+      if (space.accessValue !== oldName || (space.accessKey && space.accessKey !== 'department')) return;
+      space.accessValue = dept.name;
+      if (space.access === oldName) space.access = dept.name;
+    });
+  }
+
+  /** Someone else may have assigned or finished tasks since the page was opened. */
+  async function refreshTasks(state) {
+    const tasks = await fetchTasks(state).catch(() => null);
+    const current = Store.getState();
+    if (!tasks || current !== state) return;
+    const known = list => JSON.stringify(list.map(({ createdAtDate: _created, ...task }) => task).sort((a, b) => a.id.localeCompare(b.id)));
+    if (known(tasks) === known(state.tasks)) return;
+    state.tasks = tasks;
+    // Never while someone is filling in a form.
+    if (['profile', 'workload'].includes(state.route) && !state.modal && !document.activeElement?.closest('form')) render();
+  }
+
   // Completing a goal grants the skills it was set to acquire (baseline 60%).
   function grantGoalSkills(record, goal) {
     if (!record || !goal) return;
@@ -842,6 +978,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
     Store.save();
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (state.cloudMode && ['profile', 'workload'].includes(route)) refreshTasks(state);
   }
 
   function renderMainContent(state) {
@@ -911,6 +1048,8 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
     const showInstallBanner = !profileBanner && ['admin_home', 'employee_hub'].includes(state.route);
 
     const sidebarPrefs = UI.sidebarPrefsState();
+    // Lists with their own scrolling stay where they were.
+    const scrolled = [...appEl.querySelectorAll('[data-keep-scroll]')].map(el => [el.dataset.keepScroll, el.scrollTop]);
     appEl.innerHTML = `
       <div class="app-shell ${sidebarPrefs.collapsed ? 'sidebar-is-collapsed' : ''}" style="--sidebar-width:${sidebarPrefs.width}px">
         ${UI.renderSidebar(state)}
@@ -934,9 +1073,14 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
         </div>
       ` : ''}
     `;
+    scrolled.forEach(([name, top]) => {
+      const el = appEl.querySelector(`[data-keep-scroll="${name}"]`);
+      if (el) el.scrollTop = top;
+    });
     if (UI.markRequired) UI.markRequired(appEl);
     if (window.Worksemble.Widgets) window.Worksemble.Widgets.enhance(appEl);
     if (state.cloudMode) hydrateMedia(appEl, state.cloud.orgId);
+    showMaps(appEl);
   }
 
   function emptyPreviewProgress() {
@@ -956,8 +1100,8 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
 
     const draft = Development.normalizeDraft({
       id: Store.uid('trn'),
-      title: template ? tr('{0} (Custom)', template.title) : tr('New Interactive Training Module'),
-      description: template ? template.summary : tr('Structured operational learning module.'),
+      title: template ? tr('{0} (Custom)', template.title) : '',
+      description: template ? template.summary : '',
       category: template ? Development.normalizeCategory(template.type) : 'Onboarding',
       department: 'All Departments',
       skillName: '',
@@ -1100,7 +1244,8 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       showToast(tr('Please enter a module title before saving.'));
       return;
     }
-    const problem = publish && trainingProblem(Development.draftModulesWithBlocks(draft).flatMap(m => m.blocks));
+    const steps = Development.orderedBlocks(draft);
+    const problem = publish && (emptyStep(steps, Development.typeName) || trainingProblem(steps));
     if (problem) {
       showToast(problem);
       return;
@@ -1119,7 +1264,8 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       updatedAt: Store.shiftDate(0)
     };
     delete finalModule._templateId;
-    const groupedModules = Development.draftModulesWithBlocks(draft);
+    let groupedModules = Development.draftModulesWithBlocks(draft);
+    if (publish) groupedModules = groupedModules.map(m => ({ ...m, blocks: m.blocks.map(Development.titled) }));
     finalModule.modules = groupedModules;
     finalModule.blocks = groupedModules.flatMap(m => m.blocks);
 
@@ -1144,6 +1290,12 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
             route: 'training',
             targetId: finalModule.id,
             audience: 'all'
+          });
+          const words = blocks => (blocks || []).map(blk => [blk.title, blk.body, blk.question, blk.explanation, ...(blk.items || []), ...(blk.options || [])].join('\n')).join('\n');
+          const earlier = state.trainings[existingIdx];
+          await notifyMentions(state, words(finalModule.blocks), {
+            before: earlier && earlier.status === 'published' ? words(earlier.blocks) : '', detail: finalModule.title, route: 'training', targetId: finalModule.id,
+            canSee: person => finalModule.assignedTo.includes(person.id) || finalModule.assignedTo.includes('all')
           });
         }
         applyLocal();
@@ -1252,7 +1404,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
     const { patch, errors } = buildProfilePatch({
       ...Object.fromEntries([
         'firstName', 'lastName', 'username', 'birthDate', 'photoURL', 'gender', 'city', 'professionalTitle',
-        'professionalField', 'field', 'educationLevel', 'degree', 'fieldOfStudy', 'specialization'
+        'professionalField', 'field', 'educationLevel', 'school', 'degree', 'fieldOfStudy', 'specialization', 'studyStart', 'studyEnd'
       ].map(name => [name, value(name)])),
       nationality: customNationality ? value('nationalityOther') : value('nationality'),
       skills: fd.getAll('skills').map(name => ({ name: String(name), level: levelOf(String(name)) })),
@@ -1633,6 +1785,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
           draft.blocks.push(blk);
           Store.save();
           render();
+          document.getElementById(`block-${blk.id}`)?.scrollIntoView({ block: 'center' });
         }
         break;
       case 'builder-move-block': {
@@ -1834,7 +1987,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       case 'quick-publish-training': {
         const trn = state.trainings.find(t => t.id === actEl.dataset.id);
         if (!trn) break;
-        const problem = trainingProblem(trn.blocks);
+        const problem = emptyStep(trn.blocks, Development.typeName) || trainingProblem(trn.blocks);
         if (problem) {
           showToast(problem);
           break;
@@ -2398,6 +2551,40 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
         break;
       case 'cal-toggle-mine':
         state.ui.calendarOnlyMine = state.ui.calendarOnlyMine === false ? true : false;
+        render();
+        break;
+      case 'edit-event':
+        state.modal = { type: 'create_event', id: actEl.dataset.id };
+        render();
+        break;
+      case 'create-meeting-link': {
+        const field = document.getElementById('event-link');
+        if (field.value.trim() && !confirm(tr('Replace the link that is there now?'))) break;
+        field.value = newMeetingLink();
+        field.select();
+        break;
+      }
+      case 'copy-text':
+        navigator.clipboard.writeText(actEl.dataset.text || '').then(
+          () => showToast(tr('Copied.')),
+          () => showToast(tr('Copying is blocked by the browser. Select the link and copy it yourself.')));
+        break;
+      case 'open-location':
+        state.modal = { type: 'location', id: actEl.dataset.id || '' };
+        render();
+        break;
+      case 'delete-location': {
+        const saved = state.organization.locations || [];
+        const place = saved.find(other => other.id === actEl.dataset.id);
+        if (!place || !confirm(tr('Delete the location “{0}”? Events that use it keep it.', place.name))) break;
+        runCloudAction(async () => {
+          await storeLocations(state, saved.filter(other => other !== place));
+          return tr('Location deleted.');
+        });
+        break;
+      }
+      case 'edit-department':
+        state.modal = { type: 'create_department', name: actEl.dataset.name };
         render();
         break;
       case 'open-create-event':
@@ -3047,6 +3234,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
           state.ui.chatDraftAttachment = null;
           state.ui.chatReplyTo = null;
           render();
+          await chatMentions(state, channelId, text);
         });
         return;
       }
@@ -3064,6 +3252,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       });
       state.ui.chatDraftAttachment = null;
       state.ui.chatReplyTo = null;
+      chatMentions(state, val('channelId'), text);
       Store.save();
       render();
       return;
@@ -3091,6 +3280,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
             targetId: ann.spaceId,
             audience: 'all'
           });
+          await notifyMentions(state, ann.body, { detail: ann.title, route: 'space', targetId: ann.spaceId, canSee: inSpace(state.spaces.find(space => space.id === ann.spaceId)) });
           state.modal = null;
           return tr('Announcement published to Space!');
         });
@@ -3164,6 +3354,7 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
             author
           });
           state.spaceNotes.unshift(note);
+          await notifyMentions(state, note.body, { detail: note.title, route: 'space', targetId: note.spaceId, canSee: inSpace(state.spaces.find(space => space.id === note.spaceId)) });
           state.modal = null;
           return tr('Note posted to Space board.');
         });
@@ -3187,6 +3378,18 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       const name = val('name');
       const description = val('description');
       if (!name) return;
+      const oldName = f.dataset.name;
+      if (oldName) {
+        runCloudAction(async () => {
+          if (name !== oldName && state.organization.departments.some(d => d !== oldName && d.toLowerCase() === name.toLowerCase())) throw new Error(tr('A department with that name already exists.'));
+          const dept = state.cloudMode ? await updateDepartment(state, oldName, { name, description }) : { id: Store.uid('dept'), name, description };
+          renameDepartment(state, oldName, dept);
+          state.modal = null;
+          Store.save();
+          return tr('Department saved.');
+        });
+        return;
+      }
       if (state.cloudMode) {
         runCloudAction(async () => {
           const dept = await createDepartment(state, { name, description });
@@ -3361,55 +3564,13 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
       return;
     }
 
-    if (f.id === 'modal-create-event-form') {
-      const participants = fd.getAll('participants');
-      const audienceGroupIds = fd.getAll('audienceGroupIds');
-      const audienceDepartmentIds = fd.getAll('audienceDepartmentIds');
-      const hasAudience = audienceGroupIds.length > 0 || audienceDepartmentIds.length > 0;
-      const input = {
-        title: val('title'),
-        type: val('type'),
-        recurrence: val('recurrence'),
-        date: val('date'),
-        location: val('location'),
-        start: val('start'),
-        end: val('end'),
-        description: val('description'),
-        participants: participants.length ? participants : (hasAudience ? [] : state.employees.map(e => e.id)),
-        audienceGroupIds,
-        audienceDepartmentIds
-      };
-      if (!input.title) return;
-      if (state.cloudMode) {
-        runCloudAction(async () => {
-          const evt = await createEvent(state, input);
-          state.events.push(evt);
-          await safeNotify(state, {
-            category: 'Schedule',
-            title: `New Event: ${evt.title}`,
-            detail: `${Store.formatShortDate(evt.date, 'en-US')} at ${evt.start} (${evt.location}).`,
-            route: 'calendar',
-            targetId: evt.id,
-            audience: 'all'
-          });
-          state.modal = null;
-          return tr('Event added to Calendar & participants notified!');
-        });
-        return;
-      }
-      const evt = { id: Store.uid('evt'), ...input };
-      state.events.push(evt);
-      Store.addNotification({
-        category: 'Schedule',
-        title: `New Event: ${evt.title}`,
-        detail: `${Store.formatShortDate(evt.date, 'en-US')} at ${evt.start} (${evt.location}).`,
-        route: 'calendar',
-        targetId: evt.id,
-        audience: 'all'
-      });
-      state.modal = null;
-      Store.save();
-      showToast(tr('Event added to Calendar & participants notified!'));
+    if (f.id === 'event-form') {
+      submitEvent(state, f);
+      return;
+    }
+
+    if (f.id === 'location-form') {
+      submitLocation(state, f);
       return;
     }
 
@@ -3442,6 +3603,9 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
             audience: 'employee',
             recipientEmployeeId: assigneeId
           });
+          // The assignee has just been told; other employees cannot open this task.
+          const leads = new Set(state.members.filter(member => member.role !== 'employee').map(member => member.employeeId));
+          await notifyMentions(state, tsk.description, { detail: tsk.title, route: 'workload', targetId: tsk.id, canSee: person => person.id !== assigneeId && leads.has(person.id) });
           state.modal = null;
           return tr('Task assigned to {0}!', emp ? emp.name : tr('employee'));
         });
@@ -3624,6 +3788,11 @@ import { tr, locale, setLanguage } from './i18n/i18n.ts';
   /* ------------------------------------------------------------------ */
   /* Boot                                                                */
   /* ------------------------------------------------------------------ */
+
+  const { Catalog } = window.Worksemble;
+  provideChoices('skills', () => [...new Set([...Catalog.SKILLS, ...Store.getAllMemberSkills()])]);
+  provideChoices('degrees', () => Catalog.DEGREES);
+  provideChoices('studies', () => Catalog.FIELDS_OF_STUDY);
 
   const DEMO_CHOICE_KEY = 'worksemble-demo-chosen';
 

@@ -1,8 +1,11 @@
 /* Worksemble Development Module: Growth, Templates, Training (Modular Builder & Player) */
 import { mediaSlot, uploader } from '../cloud/media.ts';
 import { tr, trv, trs } from '../i18n/i18n.ts';
-import { isCorrect, isExercise, isQuestion } from './exercise-logic.ts';
-import { arrange, branching, copyModules, hasPaths, isInside, link, places, siblings, walk, withoutPaths } from './paths.ts';
+import { isCorrect, isExercise } from './exercise-logic.ts';
+import { arrange, branching, copyModules, hasPaths, isInside, link, places, siblings, stepLabels, walk, withoutPaths } from './paths.ts';
+import { blockTone, emptied } from './blocks.ts';
+import { say } from './mentions.ts';
+import { choiceField } from './suggest.ts';
 import { cleanLook, score } from './look.ts';
 import { lookClass, lookEditor, lookMark, pointsBadge } from './look-view.ts';
 import { continuesWith, pathFields, pathMap } from './path-view.ts';
@@ -55,9 +58,13 @@ window.Worksemble.Development = (() => {
     { type: 'ack', label: tr('Acknowledgment Step'), icon: 'shield', desc: tr('Confirmation checkbox sign-off') }
   ];
 
-  function createDefaultBlock(type) {
-    const id = Store.uid('blk');
-    const base = { id, type, section: tr('New Section'), title: '' };
+  const typeName = type => (BLOCK_TYPES.find(b => b.type === type) || BLOCK_TYPES[0]).label;
+
+  /** A new block is empty. Its example is only shown in gray inside the fields. */
+  const createDefaultBlock = type => ({ id: Store.uid('blk'), type, section: '', ...emptied(exampleBlock(type)) });
+
+  function exampleBlock(type) {
+    const base = {};
     switch (type) {
       case 'text':
         return { ...base, title: tr('Key Procedure Overview'), body: tr('Write clear, concise instructions for your team.') };
@@ -622,9 +629,9 @@ window.Worksemble.Development = (() => {
               <p>${tr('Click any block to append it to your learning sequence')}</p>
             </div>
           </div>
-          <div class="block-palette-grid">
+          <div class="block-palette-grid" data-keep-scroll="palette">
             ${BLOCK_TYPES.map(bt => `
-              <button type="button" class="palette-btn" data-action="builder-add-block" data-type="${bt.type}">
+              <button type="button" class="palette-btn ${blockTone(bt.type)}" data-action="builder-add-block" data-type="${bt.type}">
                 <span class="palette-ico">${icon(bt.icon, 15)}</span>
                 <div>
                   <div style="font-size:12.5px">${esc(bt.label)}</div>
@@ -701,11 +708,7 @@ window.Worksemble.Development = (() => {
             ` : `
               <div class="field-block" style="margin-top:14px">
                 <label class="field-label" for="bld-skill">${tr('Skill developed (updates Growth when an employee completes this module)')}</label>
-                <input id="bld-skill" class="field" list="bld-skill-options" data-builder-meta="skillName" value="${esc(draft.skillName || '')}" placeholder="${tr('e.g., Service Recovery (defaults to the category)')}">
-                <datalist id="bld-skill-options">
-                  ${Array.from(new Set([...(window.Worksemble.Catalog ? window.Worksemble.Catalog.SKILLS : []), ...Store.getAllMemberSkills()]))
-                    .map(s => `<option value="${esc(s)}"></option>`).join('')}
-                </datalist>
+                ${choiceField({ id: 'bld-skill', list: 'skills', value: draft.skillName || '', attrs: 'data-builder-meta="skillName"', placeholder: tr('e.g., Service Recovery (defaults to the category)'), max: 60 })}
               </div>
 
               <div class="field-block" style="margin-bottom:0">
@@ -796,7 +799,9 @@ window.Worksemble.Development = (() => {
   }
 
   /** All steps of the draft in the order people see them. */
-  const orderedBlocks = draft => draftModulesWithBlocks(draft).flatMap(m => m.blocks);
+  const orderedBlocks = draft => draftModulesWithBlocks(draft).flatMap(m => m.blocks).map(titled);
+  /** A step without a heading is called after its type. */
+  const titled = blk => ((blk.title || '').trim() ? blk : { ...blk, title: typeName(blk.type) });
 
   /** One step's card. An If also shows the cards of the steps inside each of its options. */
   function renderBuilderBlockCard(blk, idx, all) {
@@ -806,14 +811,15 @@ window.Worksemble.Development = (() => {
       .map(({ step, at }) => renderBuilderBlockCard(step, at, all)).join('');
     const steps = orderedBlocks(Store.getState().ui.builderDraft);
     const meta = BLOCK_TYPES.find(b => b.type === blk.type) || BLOCK_TYPES[0];
-    const typeClass = isQuestion(blk) ? 'type-quiz' : blk.type === 'checklist' ? 'type-checklist' : blk.type === 'choice' ? 'type-if' : blk.type === 'ack' ? 'type-ack' : '';
+    const example = exampleBlock(blk.type);
+    const at = steps.findIndex(x => x.id === blk.id);
 
     return `
-      <div class="builder-block ${typeClass}" id="block-${blk.id}">
+      <div class="builder-block ${blockTone(blk.type)}" id="block-${blk.id}">
         <div class="builder-block-head">
           <div class="row">
-            <span class="step-badge">${steps.findIndex(x => x.id === blk.id) + 1}</span>
-            <span class="badge blue">${icon(meta.icon, 12)} ${esc(meta.label)}</span>
+            <span class="block-number" aria-label="${tr('Step {0}', stepLabels(steps)[at])}">${stepLabels(steps)[at]}</span>
+            <span class="block-type">${icon(meta.icon, 14)} ${esc(meta.label)}</span>
             <input class="field" style="min-height:32px;padding:4px 9px;width:170px;font-size:12px" data-block-idx="${idx}" data-block-field="section" value="${esc(blk.section || '')}" placeholder="${tr('Section name')}">
           </div>
           <div class="block-actions">
@@ -825,32 +831,32 @@ window.Worksemble.Development = (() => {
         </div>
 
         <div class="field-block" style="margin-bottom:10px">
-          <input class="field" data-block-idx="${idx}" data-block-field="title" value="${esc(blk.title)}" placeholder="${tr('Block heading')}">
+          <input class="field" data-block-idx="${idx}" data-block-field="title" value="${esc(blk.title)}" placeholder="${esc(example.title)}" aria-label="${tr('Block heading')}">
         </div>
 
         ${blk.type === 'checklist' || blk.type === 'steps' ? `
           <label class="field-label">${blk.type === 'checklist' ? tr('Checklist Items (one per line)') : tr('Step-by-Step Instructions (one per line)')}</label>
-          <textarea class="field" style="min-height:76px" data-block-idx="${idx}" data-block-field="itemsText">${esc((blk.items || []).join('\n'))}</textarea>
-        ` : blk.type === 'choice' ? choiceEditor(blk, idx, BLOCK_TYPES, continuesWith(blk, steps), inside) : isExercise(blk) ? exerciseEditor(blk, idx) : blk.type === 'quiz' ? `
+          <textarea class="field" style="min-height:76px" data-block-idx="${idx}" data-block-field="itemsText" placeholder="${esc((example.items || []).join('\n'))}">${esc((blk.items || []).join('\n'))}</textarea>
+        ` : blk.type === 'choice' ? choiceEditor(blk, idx, BLOCK_TYPES, continuesWith(blk, steps), inside, example) : isExercise(blk) ? exerciseEditor(blk, idx) : blk.type === 'quiz' ? `
           <div class="field-block" style="margin-bottom:10px">
             <label class="field-label">${tr('Question')}</label>
-            <input class="field" data-block-idx="${idx}" data-block-field="question" value="${esc(blk.question || '')}">
+            <input class="field" data-block-idx="${idx}" data-block-field="question" value="${esc(blk.question || '')}" placeholder="${esc(example.question)}">
           </div>
           <label class="field-label">${tr('Answer Options (select radio for correct answer)')}</label>
           ${(blk.options || ['', '', '']).map((opt, oIdx) => `
             <div class="row" style="margin-bottom:7px">
               <input type="radio" name="correct_${blk.id}" ${blk.correctIndex === oIdx ? 'checked' : ''} data-action="builder-quiz-correct" data-idx="${idx}" data-opt="${oIdx}" aria-label="${tr('Mark option {0} as correct', oIdx + 1)}">
-              <input class="field" style="min-height:35px" data-block-idx="${idx}" data-block-opt="${oIdx}" value="${esc(opt)}" placeholder="${tr('Option {0}', oIdx + 1)}">
+              <input class="field" style="min-height:35px" data-block-idx="${idx}" data-block-opt="${oIdx}" value="${esc(opt)}" placeholder="${esc((example.options || [])[oIdx] || tr('Option {0}', oIdx + 1))}">
               ${removeRow(idx, oIdx, tr('Remove option {0}', oIdx + 1), (blk.options || []).length <= 2)}
             </div>
           `).join('')}
           ${addRow(idx, (blk.options || []).length, tr('Add option'))}
           ${explanationField(blk, idx)}
         ` : `
-          <textarea class="field" style="min-height:70px" data-block-idx="${idx}" data-block-field="body" placeholder="${tr('Block content or media description')}">${esc(blk.body || '')}</textarea>
+          <textarea class="field" style="min-height:70px" data-block-idx="${idx}" data-block-field="body" placeholder="${esc(example.body || tr('Block content or media description'))}" aria-label="${tr('Block content or media description')}">${esc(blk.body || '')}</textarea>
           ${Store.getState().cloudMode ? uploader(blk) : ''}
           ${['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
-            <input class="field" style="margin-top:8px;min-height:34px;font-size:12px" data-block-idx="${idx}" data-block-field="mediaMeta" value="${esc(blk.mediaMeta || '')}" placeholder="${tr('Media reference or attachment label')}">
+            <input class="field" style="margin-top:8px;min-height:34px;font-size:12px" data-block-idx="${idx}" data-block-field="mediaMeta" value="${esc(blk.mediaMeta || '')}" placeholder="${esc(example.mediaMeta)}" aria-label="${tr('Media reference or attachment label')}">
           ` : ''}
         `}
         ${pathFields(blk, steps)}
@@ -1088,17 +1094,17 @@ window.Worksemble.Development = (() => {
             </div>
             <h3 style="margin:0 0 10px;font-size:16px">${esc(blk.title)}</h3>
 
-            ${blk.type === 'text' ? `<p style="margin:0;line-height:1.65">${esc(blk.body)}</p>` : ''}
+            ${blk.type === 'text' ? `<p style="margin:0;line-height:1.65">${say(blk.body)}</p>` : ''}
 
             ${blk.type === 'steps' ? `
               <ol style="margin:0;padding-left:20px;line-height:1.8">
-                ${items.map(item => `<li>${esc(item)}</li>`).join('')}
+                ${items.map(item => `<li>${say(item)}</li>`).join('')}
               </ol>
             ` : ''}
 
             ${blk.media ? `
               ${mediaSlot(blk, trn.id)}
-              <p style="margin:10px 0 0;line-height:1.6">${esc(blk.body)}</p>
+              <p style="margin:10px 0 0;line-height:1.6">${say(blk.body)}</p>
             ` : ''}
 
             ${!blk.media && ['image', 'video', 'audio', 'attachment'].includes(blk.type) ? `
@@ -1106,7 +1112,7 @@ window.Worksemble.Development = (() => {
                 <span class="kpi-icon">${icon(meta.icon, 20)}</span>
                 <div>
                   <strong>${esc(blk.mediaMeta || tr('Media Resource'))}</strong>
-                  <div style="font-size:12.5px;color:var(--muted);margin-top:3px">${esc(blk.body)}</div>
+                  <div style="font-size:12.5px;color:var(--muted);margin-top:3px">${say(blk.body)}</div>
                 </div>
               </div>
             ` : ''}
@@ -1123,7 +1129,7 @@ window.Worksemble.Development = (() => {
                   return `
                     <label class="checklist-item">
                       <input type="checkbox" data-action="player-toggle-check" data-key="${key}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-                      <span>${esc(item)}</span>
+                      <span>${say(item)}</span>
                     </label>
                   `;
                 }).join('')}
@@ -1131,7 +1137,7 @@ window.Worksemble.Development = (() => {
             ` : ''}
 
             ${blk.type === 'choice' ? `
-              <p class="exercise-question">${esc(blk.question)}</p>
+              <p class="exercise-question">${say(blk.question)}</p>
               <p class="exercise-hint">${(explored[blk.id] || []).length
                 ? tr('{0} of {1} opened. Open another one, or press Next to go on.', explored[blk.id].length, blk.options.length)
                 : tr('Press an option to continue')}</p>
@@ -1139,14 +1145,14 @@ window.Worksemble.Development = (() => {
                 const seen = (explored[blk.id] || []).includes(oIdx);
                 return `
                 <button type="button" class="quiz-choice if-choice ${seen ? 'is-seen' : ''}" data-action="player-choose" data-block="${blk.id}" data-opt="${oIdx}">
-                  <span class="step-badge">${seen ? icon('check', 13) : oIdx + 1}</span><span class="grow">${esc(opt)}</span>${seen ? `<span class="quiz-mark">${tr('Opened')}</span>` : ''}${icon('arrowRight', 15)}
+                  <span class="step-badge">${seen ? icon('check', 13) : oIdx + 1}</span><span class="grow">${say(opt)}</span>${seen ? `<span class="quiz-mark">${tr('Opened')}</span>` : ''}${icon('arrowRight', 15)}
                 </button>`;
               }).join('')}
             ` : ''}
 
             ${blk.type === 'quiz' ? `
               <div>
-                <p style="margin:0 0 8px;font-weight:600">${esc(blk.question)}</p>
+                <p style="margin:0 0 8px;font-weight:600">${say(blk.question)}</p>
                 ${(blk.options || []).map((opt, oIdx) => {
                   const isPicked = picked === oIdx;
                   const isCorrect = oIdx === blk.correctIndex;
@@ -1157,7 +1163,7 @@ window.Worksemble.Development = (() => {
                   return `
                     <button type="button" class="quiz-choice ${cls}" data-action="player-pick-quiz" data-block="${blk.id}" data-opt="${oIdx}" aria-pressed="${isPicked}" ${locked ? 'disabled' : ''}>
                       <span class="step-badge" style="width:22px;height:22px">${'ABCD'[oIdx] || oIdx + 1}</span>
-                      <span class="grow">${esc(opt)}</span>
+                      <span class="grow">${say(opt)}</span>
                       ${isPicked ? `<span class="quiz-mark">${isCorrect ? tr('✓ Correct') : tr('✕ Not quite — try again')}</span>` : ''}
                       ${branchTarget ? `<span class="badge">${icon('arrowRight', 11)} ${esc(branchTarget.title || tr('next'))}</span>` : ''}
                     </button>
@@ -1172,7 +1178,7 @@ window.Worksemble.Development = (() => {
             ${blk.type === 'ack' ? `
               <label class="checklist-item ${ackChecked ? 'ack-done' : ''}" style="background:var(--blue-soft);padding:12px;border-radius:10px">
                 <input type="checkbox" data-action="player-toggle-check" data-key="${ackKey}" ${ackChecked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-                <span><strong>${esc(blk.body)}</strong>${ackChecked ? `<div style="font-size:11.5px;color:var(--success);margin-top:3px">${tr('Acknowledged')}</div>` : ''}</span>
+                <span><strong>${say(blk.body)}</strong>${ackChecked ? `<div style="font-size:11.5px;color:var(--success);margin-top:3px">${tr('Acknowledged')}</div>` : ''}</span>
               </label>
             ` : ''}
           </div>
@@ -1394,6 +1400,8 @@ window.Worksemble.Development = (() => {
     normalizeCategory,
     normalizeIndustry,
     createDefaultBlock,
+    typeName,
+    titled,
     renderGrowth,
     renderTemplates,
     renderTraining,

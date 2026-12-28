@@ -1,5 +1,7 @@
 /* Worksemble Employee Focused Workspace ("My Home") */
 import { tr, trv } from '../i18n/i18n.ts';
+import { whereText } from './event-view.ts';
+import { say } from './mentions.ts';
 import { lookMark } from './look-view.ts';
 
 window.Worksemble = window.Worksemble || {};
@@ -155,7 +157,7 @@ window.Worksemble.Employee = (() => {
               <div class="list-row">
                 <div class="row-meta grow">
                   <strong>${esc(ev.title)}</strong>
-                  <small>${Store.formatShortDate(ev.date)} · ${esc(ev.start)}–${esc(ev.end)} · ${esc(ev.location)}</small>
+                  <small>${Store.formatShortDate(ev.date)} · ${esc(ev.start)}–${esc(ev.end)} · ${esc(whereText(ev))}</small>
                 </div>
                 <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">${tr('Details')}</button>
               </div>
@@ -173,7 +175,7 @@ window.Worksemble.Employee = (() => {
             ${recentAnnouncements.map(a => `
               <div style="padding:11px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-bottom:9px">
                 <strong style="display:block;font-size:13px;margin-bottom:3px">${esc(a.title)}</strong>
-                <p style="margin:0;font-size:12px;color:var(--muted)">${esc(a.body)}</p>
+                <p style="margin:0;font-size:12px;color:var(--muted)">${say(a.body)}</p>
               </div>
             `).join('')}
             <div class="row" style="margin-top:8px">

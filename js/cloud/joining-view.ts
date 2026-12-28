@@ -33,7 +33,7 @@ export function accountButton(state: AppState, employeeId: string): string {
     : button('open-access', tr('Invite'), { cls: 'sm', id: employeeId, mark: 'send' });
 }
 
-export const teamCodeButton = (state: AppState) => (isAdmin(state) ? button('open-access', tr('Team code'), { cls: 'secondary', mark: 'link' }) : '');
+export const teamCodeButton = (state: AppState) => (isAdmin(state) ? button('open-access', tr('Workspace link'), { cls: 'secondary', mark: 'link' }) : '');
 
 /** People waiting to be let in, at the top of the pages where an owner or admin looks first. */
 export function requestsBanner(state: AppState): string {
@@ -73,10 +73,17 @@ export function accessModal(state: AppState, shell: Shell, employeeId = ''): str
     + button('cancel-invite', tr('Cancel invitation'), { cls: 'danger', id: employeeId }) : '';
 
   if (!employeeId) {
-    return shell(tr('Team code'), tr('Share one code with everyone who should join {0}.', state.organization.name), `
-      <p class="access-note">${tr('People who use it only send a request. They see nothing until you accept them and choose who they are.')}</p>
-      ${invite ? codeCard(invite, tr('Team code')) : button('create-invite', tr('Create team code'), { mark: 'plus' })}
-      ${foot(change)}`);
+    const auto = tr('Whoever has the link or code enters at once, as an employee without a department. You choose their department and work afterwards.');
+    const ask = tr('People who use it only send a request. They see nothing until you accept them and choose who they are.');
+    return shell(tr('Workspace link'), tr('Share one link with everyone who should join {0}.', state.organization.name), invite ? `
+      ${codeCard(invite, invite.auto ? tr('Opens the workspace at once') : tr('Sends you a request first'))}
+      <p class="access-note">${invite.auto ? `${auto} ${tr('Create a new code if the link reaches someone it should not.')}` : ask}</p>
+      ${foot(change)}` : `
+      <div class="join-ways">
+        <label class="checklist-item"><input type="radio" name="join-way" id="invite-auto" checked><span><strong>${tr('Let people in at once')}</strong><small>${auto}</small></span></label>
+        <label class="checklist-item"><input type="radio" name="join-way"><span><strong>${tr('Ask me first')}</strong><small>${ask}</small></span></label>
+      </div>
+      ${foot(button('create-invite', tr('Create link'), { mark: 'link' }))}`);
   }
 
   const employee = state.employees.find(emp => emp.id === employeeId);

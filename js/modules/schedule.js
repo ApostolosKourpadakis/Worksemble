@@ -1,5 +1,7 @@
 /* Worksemble Schedule Module: Calendar (Month/Week/Day), Events, Workload */
 import { tr, trv, locale } from '../i18n/i18n.ts';
+import { eventTone, whereText } from './event-view.ts';
+import { say } from './mentions.ts';
 
 window.Worksemble = window.Worksemble || {};
 
@@ -19,17 +21,17 @@ window.Worksemble.Schedule = (() => {
   ];
 
   const EVENT_META = {
-    group_meeting: { label: tr('Group Meeting'), badge: 'blue', chip: 'meeting' },
-    department_meeting: { label: tr('Department Meeting'), badge: 'blue', chip: 'meeting' },
-    training: { label: tr('Training Session'), badge: 'yellow', chip: 'training' },
-    deadline: { label: tr('Deadline'), badge: 'red', chip: 'deadline' },
-    workshop: { label: tr('Workshop'), badge: 'yellow', chip: 'training' },
-    feedback: { label: tr('Feedback'), badge: '', chip: 'meeting' },
-    in_person: { label: tr('In-person Event'), badge: '', chip: 'company' },
-    custom: { label: tr('Custom'), badge: '', chip: 'company' },
+    group_meeting: { label: tr('Group Meeting'), tone: 'blue' },
+    department_meeting: { label: tr('Department Meeting'), tone: 'teal' },
+    training: { label: tr('Training Session'), tone: 'yellow' },
+    deadline: { label: tr('Deadline'), tone: 'red' },
+    workshop: { label: tr('Workshop'), tone: 'orange' },
+    feedback: { label: tr('Feedback'), tone: 'violet' },
+    in_person: { label: tr('In-person Event'), tone: 'green' },
+    custom: { label: tr('Custom'), tone: 'gray' },
     // Legacy keys kept so events created before the documented type list still render.
-    meeting: { label: tr('Team Meeting'), badge: 'blue', chip: 'meeting' },
-    company: { label: tr('Company Event'), badge: '', chip: 'company' }
+    meeting: { label: tr('Team Meeting'), tone: 'blue' },
+    company: { label: tr('Company Event'), tone: 'gray' }
   };
 
   // An employee "has" an event when they are a participant, in an addressed
@@ -176,7 +178,7 @@ window.Worksemble.Schedule = (() => {
           <div class="cal-cell ${c.outside ? 'outside' : ''} ${c.isToday ? 'today' : ''}">
             <span class="cal-day-num">${c.dayNum}</span>
             ${c.dayEvents.slice(0, 3).map(ev => `
-              <button type="button" class="cal-event-chip ${EVENT_META[ev.type]?.chip || ''}" data-action="open-event-detail" data-id="${ev.id}" title="${esc(ev.title)}">
+              <button type="button" class="cal-event-chip ${eventTone(ev)}" data-action="open-event-detail" data-id="${ev.id}" title="${esc(ev.title)}">
                 ${esc(ev.start)} ${esc(ev.title)}
               </button>
             `).join('')}
@@ -212,7 +214,7 @@ window.Worksemble.Schedule = (() => {
               </div>
               <div class="stack" style="gap:6px">
                 ${dayEvents.map(ev => `
-                  <button type="button" class="cal-event-chip ${EVENT_META[ev.type]?.chip || ''}" style="white-space:normal;padding:7px 8px" data-action="open-event-detail" data-id="${ev.id}">
+                  <button type="button" class="cal-event-chip ${eventTone(ev)}" style="white-space:normal;padding:7px 8px" data-action="open-event-detail" data-id="${ev.id}">
                     <div style="font-size:10px;opacity:0.8">${esc(ev.start)}–${esc(ev.end)}</div>
                     <div>${esc(ev.title)}</div>
                   </button>
@@ -243,12 +245,12 @@ window.Worksemble.Schedule = (() => {
   function renderEventRow(ev) {
     const meta = EVENT_META[ev.type] || EVENT_META.group_meeting;
     return `
-      <div class="list-row" style="padding:12px 14px;border:1px solid var(--border);border-radius:11px;background:var(--surface)">
+      <div class="list-row event-row ${eventTone(ev)}" style="padding:12px 14px;border-radius:11px;background:var(--surface)">
         <div class="row">
-          <span class="badge ${meta.badge}">${esc(meta.label)}</span>
+          <span class="badge event-badge">${esc(meta.label)}</span>
           <div class="row-meta">
             <strong>${esc(ev.title)}</strong>
-            <small>${tr('{0} · {1}–{2} · {3} · {4} participants', Store.formatShortDate(ev.date), esc(ev.start), esc(ev.end), esc(ev.location), ev.participants.length)}</small>
+            <small>${tr('{0} · {1}–{2} · {3} · {4} participants', Store.formatShortDate(ev.date), esc(ev.start), esc(ev.end), esc(whereText(ev)), ev.participants.length)}</small>
           </div>
         </div>
         <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">${tr('Details')}</button>
@@ -288,22 +290,23 @@ window.Worksemble.Schedule = (() => {
         ${events.slice().sort((a, b) => a.date.localeCompare(b.date)).map(ev => {
           const meta = EVENT_META[ev.type] || EVENT_META.group_meeting;
           return `
-            <div class="card">
+            <div class="card event-card ${eventTone(ev)}">
               <div class="row between" style="margin-bottom:10px">
-                <span class="badge ${meta.badge}">${esc(meta.label)}</span>
+                <span class="badge event-badge">${esc(meta.label)}</span>
                 <span class="badge">${esc(trv(ev.recurrence) || tr('One-time'))}</span>
               </div>
               <h3 style="margin:0 0 6px;font-size:16px">${esc(ev.title)}</h3>
-              <p style="margin:0 0 12px;color:var(--muted);font-size:13px">${esc(ev.description)}</p>
+              <p style="margin:0 0 12px;color:var(--muted);font-size:13px">${say(ev.description)}</p>
               <div class="row wrap" style="gap:12px;font-size:12px;color:var(--ink-2);margin-bottom:12px">
                 <span>${icon('calendar', 13)} ${Store.formatDate(ev.date)}</span>
                 <span>${icon('clock', 13)} ${esc(ev.start)}–${esc(ev.end)}</span>
-                <span>${icon('pin', 13)} ${esc(ev.location)}</span>
+                <span>${icon(ev.location || !ev.link ? 'pin' : 'link', 13)} ${esc(whereText(ev))}</span>
               </div>
               <div class="row between">
                 <span style="font-size:12px;color:var(--muted)">${tr('{0} assigned participants', ev.participants.length)}</span>
                 <div class="row">
                   <button type="button" class="btn sm secondary" data-action="open-event-detail" data-id="${ev.id}">${tr('View')}</button>
+                  ${isEmployee ? '' : `<button type="button" class="btn sm secondary" data-action="edit-event" data-id="${ev.id}">${icon('edit', 13)} ${tr('Edit')}</button>`}
                   ${canDeleteEvents ? `<button type="button" class="btn sm danger" data-action="delete-event" data-id="${ev.id}">${tr('Delete')}</button>` : ''}
                 </div>
               </div>
@@ -400,7 +403,7 @@ window.Worksemble.Schedule = (() => {
                       <span style="font-size:11.5px;color:var(--muted)">${tr('Due {0}', Store.formatShortDate(t.deadline))}</span>
                     </div>
                     <strong style="display:block;font-size:14px;margin-bottom:4px">${esc(t.title)}</strong>
-                    <p style="margin:0 0 11px;font-size:12.5px;color:var(--muted)">${esc(t.description)}</p>
+                    <p style="margin:0 0 11px;font-size:12.5px;color:var(--muted)">${say(t.description)}</p>
                     <div class="row between">
                       <div class="row" style="gap:7px">
                         ${assignee ? avatar(assignee, 26) : ''}
@@ -423,6 +426,7 @@ window.Worksemble.Schedule = (() => {
   return {
     EVENT_META,
     EVENT_TYPES,
+    eventIncludesEmployee,
     shiftCursor,
     shiftMonth,
     renderCalendar,
