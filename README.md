@@ -14,6 +14,7 @@ Workforce collaboration, development and management platform. Vite, JavaScript/T
 
 ## Read more
 
+- [What is new in each version](CHANGELOG.md)
 - [Accounts and profiles](docs/07-accounts-and-profiles.md)
 - [Training media](docs/08-media.md)
 - [Languages](docs/09-languages.md)
